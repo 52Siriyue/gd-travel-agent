@@ -1,0 +1,10 @@
+.git
+.env
+__pycache__
+*.pyc
+output/
+orders/
+kb/
+tests/
+*.md
+启动粤游通.bat

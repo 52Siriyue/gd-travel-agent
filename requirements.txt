@@ -1,0 +1,13 @@
+# 核心依赖（CLI 全功能）
+requests>=2.28
+
+# Web UI（python main.py web / 启动粤游通.bat）
+fastapi>=0.110
+uvicorn>=0.29
+qrcode>=7.0        # 手机扫码访问
+
+# 可选：浏览器自动化下单/PDF（python -m gdt.browser_order mock）
+#   pip install playwright && python -m playwright install chromium
+#playwright>=1.40
+
+# 可选：更好的联网搜索（配 TAVILY_API_KEY 即用，无需安装）

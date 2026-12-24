@@ -1,0 +1,14 @@
+services:
+  yuetong:
+    build: .
+    container_name: yuetong
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./kb:/app/kb            # RAG知识库/缓存
+      - ./orders:/app/orders    # 订单草稿
+      - ./output:/app/output    # 行程书/分享页数据
+    restart: unless-stopped

@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>粤游通 · 广东旅游规划 Agent</title>
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8C%8F%3C/text%3E%3C/svg%3E">
+<style>
+:root{--red:#e74c3c;--bg:#fcfcfc;--card:#fff;--line:#eee;--ink:#2c3e50;--sub:#8a94a0;--sidew:360px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+header{background:linear-gradient(120deg,#e74c3c,#f39c12);color:#fff;padding:10px 18px;display:flex;align-items:baseline;gap:12px}
+header h1{font-size:19px} header .mode{font-size:12px;opacity:.9}
+main{flex:1;display:flex;min-height:0}
+/* 左栏（宽度可拖，选择记在 localStorage） */
+#side{flex:0 0 var(--sidew);min-width:280px;display:flex;flex-direction:column;background:#fff}
+#vsplit{flex:0 0 7px;cursor:col-resize;background:#f2f5f8;border-right:1px solid var(--line);display:flex;align-items:center;justify-content:center;transition:background .15s}
+#vsplit::before{content:'';width:3px;height:46px;border-radius:2px;background:#c3cdd8}
+#vsplit:hover,#vsplit.dragging{background:#e3ebf3}
+#vsplit:hover::before{background:#9fb0c0}
+#chatlog{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:92%;padding:8px 12px;border-radius:12px;font-size:13.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.msg.user{align-self:flex-end;background:#eef4ff;color:#1a5fb4;border-bottom-right-radius:3px}
+.msg.bot{align-self:flex-start;background:#f7f7f9;border-bottom-left-radius:3px}
+.msg.bot a{color:var(--red);word-break:break-all}
+#chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px;border-top:1px solid var(--line)}
+.chip{font-size:12px;padding:4px 10px;border:1px solid #f0c9c5;border-radius:14px;color:var(--red);cursor:pointer;background:#fff}
+.chip:hover{background:#fdf0ef}
+#inputbar{display:flex;border-top:1px solid var(--line)}
+#inputbar input{flex:1;border:0;padding:12px;font-size:14px;outline:none}
+#inputbar button{border:0;background:var(--red);color:#fff;padding:0 18px;font-size:14px;cursor:pointer}
+/* 右区 */
+#right{flex:1;display:flex;flex-direction:column;min-width:0}
+#mapbar{display:flex;gap:8px;padding:8px 14px;align-items:center;background:#fff;border-bottom:1px solid var(--line);flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+#mapbar::-webkit-scrollbar{display:none}
+#mapbar button{font-size:12.5px;padding:5px 11px;border:1px solid var(--line);background:#fff;border-radius:16px;cursor:pointer;color:var(--ink);white-space:nowrap;flex-shrink:0}
+#mapbar button:hover{border-color:var(--red);color:var(--red)}
+#mapbar button.active{border-color:var(--red);color:var(--red);background:#fff6f4;font-weight:600}
+#mapbar .tbsep{flex:0 0 1px;width:1px;height:18px;background:var(--line);margin:0 1px}
+/* 节奏/出发日期成组放右侧，手机端整组搬进抽屉 */
+#pacedate{display:flex;align-items:center;gap:6px;margin-left:auto;flex-shrink:0;font-size:12px;color:var(--sub)}
+#pacedate select,#pacedate input{font-size:12.5px;padding:4px 6px;border:1px solid var(--line);border-radius:8px;color:var(--ink);font-family:inherit}
+/* “更多”抽屉：桌面不出现 */
+#morebtn{display:none}
+#sheet{position:fixed;inset:0;background:rgba(20,26,33,.42);display:none;align-items:flex-end;z-index:9999}
+#sheet.open{display:flex}
+#sheetbox{width:100%;background:#fff;border-radius:18px 18px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom));box-shadow:0 -6px 24px rgba(0,0,0,.2);animation:sheetUp .16s ease-out}
+@keyframes sheetUp{from{transform:translateY(26px);opacity:.5}to{transform:none;opacity:1}}
+.sheethead{display:flex;align-items:center;margin-bottom:10px}
+.sheethead b{font-size:14.5px;color:var(--ink)}
+.sheethead button{margin-left:auto;border:0;background:none;color:var(--sub);font-size:13px;font-family:inherit;cursor:pointer}
+#sheetacts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#sheetacts button{border:1px solid var(--line);background:#fff;border-radius:12px;padding:11px 8px;font-size:13.5px;font-family:inherit;color:var(--ink);cursor:pointer}
+#sheetacts button:active{background:#f3f6f9}
+#sheetctl{margin-top:11px;padding-top:11px;border-top:1px solid var(--line)}
+#sheetctl #pacedate{margin-left:0;gap:8px;flex-wrap:wrap;font-size:13px}
+#pickerbar{display:flex;gap:6px;padding:6px 14px;align-items:center;background:#fff;border-bottom:1px solid var(--line)}
+#map{position:relative;flex:0 0 var(--maph,46%);min-height:180px;background:#eef}
+#mapmask{display:none;align-items:center;justify-content:center;height:100%;color:#8a94a0;font-size:13px;text-align:center;padding:20px}
+/* 地图默认折叠：不占高度，右侧行程/文字区拿回整个高度；只有 body.map-open 才显示 */
+body:not(.map-open) #map,body:not(.map-open) #splitbar{display:none!important}
+#mapcollapse{position:absolute;top:10px;right:10px;z-index:1001;border:1px solid var(--line);background:rgba(255,255,255,.94);color:var(--ink);border-radius:14px;padding:4px 10px;font-size:11.5px;font-family:inherit;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.16)}
+#mapcollapse:hover{border-color:var(--red);color:var(--red)}
+#splitbar{flex:0 0 8px;cursor:row-resize;background:#f2f5f8;border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:center;transition:background .15s}
+#splitbar:hover,#splitbar.dragging{background:#e3ebf3}
+#splitbar::before{content:'';width:40px;height:3px;border-radius:2px;background:#c3cdd8}
+#splitbar:hover::before{background:#9fb0c0}
+/* 行程区：宽屏自动分栏，两天并排看得完，不用上下滚 */
+#days{flex:1;overflow-y:auto;padding:12px 16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;align-content:start;align-items:start}
+.wide{grid-column:1/-1}
+.daycard{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.daycard h3{font-size:14.5px;color:var(--red);margin-bottom:2px;display:flex;align-items:center;gap:8px}
+/* 时间/里程/城市单独一行：挤在标题里窄屏会从“广州”中间断行 */
+.dmeta{font-size:12px;color:var(--sub);margin:0 0 6px 18px}
+.wchip{font-size:11.5px;font-weight:400;color:#2980b9;background:#eef6fd;border-radius:8px;padding:1px 8px}
+.vrow{display:flex;gap:10px;padding:8px 4px;border-bottom:1px dashed #f0f0f0;border-radius:8px;cursor:pointer;transition:background .12s}
+.vrow:hover{background:#f7fafd}
+.vrow:last-child{border-bottom:0}
+.vimg{width:86px;height:64px;border-radius:8px;object-fit:cover;background:#eee;flex-shrink:0}
+/* 宽屏两列后卡片更宽，缩略图跟着放大一点，不然右侧空一大片 */
+@media (min-width:1100px){.vimg{width:104px;height:78px}}
+.vmain{min-width:0;flex:1}
+.vtime{font-size:12px;color:var(--sub)}
+.vname{font-size:14px;font-weight:600;margin:2px 0}
+.vdel{display:inline-flex;align-items:center;justify-content:center;vertical-align:1px;
+  border:0;background:#f2f4f7;color:#a8b0ba;border-radius:50%;width:17px;height:17px;
+  line-height:1;font-size:13px;cursor:pointer;font-family:inherit;padding:0;margin-left:6px}
+.vdel:hover{background:#fdeff2;color:#e74c3c}
+.vtags{font-size:11.5px;color:var(--sub)}
+.vtags .bk{color:#fff;background:#f39c12;border-radius:8px;padding:0 6px;margin-left:4px}
+.meals{font-size:12.5px;color:#7a5c00;background:#fff7e6;border-radius:8px;padding:6px 10px;margin-top:6px}
+/* 今晚住哪：多日行程里用户最常追问的一句，直接写在当天卡片末尾 */
+.staynote{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:#1a5fb4;background:#eef6fd;border-radius:8px;padding:6px 10px;margin-top:6px}
+.staynote>span{flex:1;min-width:0}
+.stayq{border:1px solid #b9d3ea;border-radius:12px;background:#fff;color:#1a5fb4;font-family:inherit;font-size:11.5px;padding:1px 9px;cursor:pointer;white-space:nowrap;flex-shrink:0}
+.stayq:hover{background:#e3effa}
+.idle{font-size:12.5px;color:#5b6b7c;background:repeating-linear-gradient(45deg,#f5f7fa,#f5f7fa 8px,#eef1f5 8px,#eef1f5 16px);border-left:3px solid #b8c4d0;border-radius:0 8px 8px 0;padding:7px 10px;margin:7px 0}
+.idlepick{margin-top:4px;color:#2c6e49;font-size:12px}
+.idlepick b{font-weight:600}
+.pickbtn{display:inline-flex;align-items:baseline;gap:5px;margin:5px 6px 0 0;padding:4px 9px;border:1px solid #2c6e49;border-radius:14px;background:#fff;color:#2c6e49;font-size:12px;cursor:pointer;font-family:inherit}
+.pickbtn:hover{background:#2c6e49;color:#fff}
+.pickbtn i{font-style:normal;font-size:11px;opacity:.75}
+.pickbtn:hover i{opacity:.9}
+/* 跨城转场：不是景点，但占掉半天，得让它像"路上"而不是像景点 */
+.xfer{font-size:12.5px;color:#1a5fb4;background:linear-gradient(90deg,#eaf2fb,#f7fbff);border-left:3px solid #7aa7d9;border-radius:0 8px 8px 0;padding:7px 10px;margin:7px 0;display:flex;align-items:baseline;gap:6px}
+.xfer i{font-style:normal;margin-left:auto;font-size:11.5px;color:#5b7fa6}
+.warns{font-size:12.5px;color:#992;background:#fdeff2;border-radius:8px;padding:6px 10px;margin-top:8px}
+.optrow{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.optcard{flex:1;min-width:230px;background:#fff;border:2px solid #eee;border-radius:12px;padding:12px;cursor:pointer;transition:.15s}
+.optcard:hover{border-color:#e74c3c;transform:translateY(-2px);box-shadow:0 4px 12px rgba(231,76,60,.15)}
+.optbadge{display:inline-flex;width:26px;height:26px;border-radius:50%;background:#e74c3c;color:#fff;align-items:center;justify-content:center;font-weight:bold;margin-right:8px}
+.optdesc{font-size:12.5px;margin-top:6px;color:var(--ink)}
+.optroute{font-size:12px;color:var(--sub);margin-top:4px}
+.optprice{font-size:12px;color:#e74c3c;margin-top:4px;font-weight:600}
+.leaflet-popup-content{font-size:12.5px;width:200px!important}
+.pimg{width:100%;height:110px;object-fit:cover;border-radius:6px;margin-bottom:4px}
+.pbtn{display:inline-block;margin-top:4px;background:var(--red);color:#fff;border-radius:6px;padding:3px 10px;font-size:12px;cursor:pointer;border:0}
+#pill{font-size:11.5px;margin-left:auto;background:rgba(255,255,255,.18);border-radius:10px;padding:2px 9px;white-space:nowrap;opacity:.95}
+/* 手机端的地图/行程切换条，桌面不显示 */
+#mtabs{display:none}
+/* 地图上的天数图例：两条线两种颜色时，得知道谁是谁 */
+.maplegend{background:rgba(255,255,255,.94);padding:5px 9px;border-radius:8px;font-size:11.5px;line-height:1.75;color:#2c3e50;box-shadow:0 1px 5px rgba(0,0,0,.18)}
+.maplegend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+/* 行程总览条 */
+.tripsum{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:12.5px;color:var(--sub)}
+.tripsum b{font-size:15px;color:var(--ink);font-weight:600}
+.tripsum .dot{color:#dde3ea}
+/* 空状态：还没行程时别只留一行灰字，给几条能直接点的路线 */
+.emptycard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:24px 22px;text-align:center;margin:6vh auto 0;max-width:820px}
+.emptycard h2{font-size:16.5px;margin-bottom:6px}
+.emptycard p{font-size:12.5px;color:var(--sub);line-height:1.7;margin-bottom:16px}
+.emptygrid{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.emptybtn{flex:1 1 210px;max-width:280px;text-align:left;background:#fff;border:1px solid #eef0f2;border-radius:12px;padding:13px 15px;cursor:pointer;font-family:inherit;transition:.15s}
+.emptybtn:hover{border-color:var(--red);box-shadow:0 4px 14px rgba(231,76,60,.13);transform:translateY(-2px)}
+.emptybtn b{display:block;font-size:14px;color:var(--ink);margin-bottom:4px}
+.emptybtn span{font-size:12px;color:var(--sub);line-height:1.6}
+.emptybtn i{display:block;margin-top:7px;font-style:normal;font-size:11.5px;color:var(--red)}
+@media (max-width:820px){
+ main{flex-direction:column}
+ .vdel{width:22px;height:22px;font-size:14px;margin-left:8px}   /* 手指要够得着 */
+ /* min-height:0 是关键：不带它，聊天记录一多就把 flex-basis 顶开，右侧被挤扁。
+    42% 是地图和行程二选一时代的口径，同屏以后它把行程挤到只剩一张卡，压到 30%：
+    对话区仍能看到输入框和最近几条，行程拿回 250px 左右。 */
+ #side{flex:0 0 30%;width:auto;min-width:0;min-height:0;height:auto;border-bottom:1px solid var(--line);order:2}
+ #vsplit{display:none}
+ #right{order:1;flex:1 1 0;height:auto;min-height:0}
+ /* 手机上景点库那排胶囊滑起来费劲，打字或点示例更快，直接收起省 39px */
+ #pickerbar{display:none}
+ /* 手机端地图/行程切换：默认折叠地图，看行程时行程占满；点“看地图”才展开 36vh，
+    点“看行程”或地图右上角“收起地图”折叠，不再常驻缩略图。 */
+ #mtabs{display:flex;align-items:center;background:#fff;border-bottom:1px solid var(--line);flex:0 0 auto;padding:0 6px}
+ #mtabs button{border:0;background:none;font-family:inherit;font-size:13.5px;color:var(--sub);padding:9px 13px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+ #mtabs button.on{color:var(--red);border-bottom-color:var(--red);font-weight:600}
+ #mtabinfo{margin-left:auto;font-size:11.5px;color:var(--sub);white-space:nowrap;padding-right:4px}
+ #map{flex:0 0 36vh;min-height:130px}
+ body.mtab-map #map{flex-basis:36vh}
+ #days{flex:1 1 0;min-height:100px;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px;
+   /* 卡片被下边界切断时看着像漏排了，末尾淡出一点，暗示还能往下滑 */
+   -webkit-mask-image:linear-gradient(#000 calc(100% - 16px),transparent);
+   mask-image:linear-gradient(#000 calc(100% - 16px),transparent)}
+ #splitbar{display:none}
+ #mapbar,#pickerbar{flex-wrap:nowrap;overflow-x:auto;gap:6px;padding:7px 10px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+ #mapbar::-webkit-scrollbar,#pickerbar::-webkit-scrollbar{display:none}
+ #mapbar button,#mapbar span,#mapbar select,#mapbar input{flex-shrink:0}
+ #mapbar input[type=date]{width:112px}
+ /* 九个动作横着滑容易滑过头，只留三个常用的，其余搬进抽屉 */
+ #mapbar .tbsep{display:none}
+ #morebtn{display:inline-flex;align-items:center;margin-left:auto}
+ header{padding:8px 12px} header h1{font-size:16px} header span{display:none}
+ .optrow{flex-direction:column}
+ .optcard{min-width:0}
+ #days{padding:8px 10px}
+ /* 手机上那串链接会撑成三行，只留按钮，点了就复制。位置也挪到行程末尾：
+    首屏本来就窄，分享链接排在总览条和第一张卡前面，等于把景点挤出屏幕。 */
+ .sharebar{flex-wrap:nowrap;gap:6px!important;padding:7px 10px!important;order:99}
+ .sharebar a{display:none}
+ .sharebar button{margin-left:auto!important}
+ /* 地图缩到 22vh 后，图例占了右下角一小半，缩一圈 */
+ .maplegend{padding:3px 7px;font-size:10px;line-height:1.6}
+ .maplegend i{width:6px;height:6px;margin-right:4px}
+ .tripsum{gap:8px;padding:6px 10px;font-size:11.5px}
+ .tripsum .dot{display:none}
+ /* 空状态卡在三英寸宽的屏上要能一屏放下，标题和按钮都收小 */
+ .emptycard{padding:15px 13px;margin-top:8px}
+ .emptycard h2{font-size:15px;margin-bottom:5px}
+ .emptycard p{font-size:11.5px;margin-bottom:11px}
+ .emptygrid{flex-direction:column;gap:7px}
+ .emptybtn{flex:1 1 auto;max-width:none;padding:9px 12px}
+ .emptybtn b{font-size:13.5px;margin-bottom:2px}
+ .emptybtn span{font-size:11.5px}
+ .emptybtn i{margin-top:4px;font-size:11px}
+ .daycard h3{flex-wrap:wrap;row-gap:4px}
+ .daycard h3>span{margin-right:2px}
+ /* 快捷问句换行成三排要吃掉 100 多像素，对话区本来就只有三成高度。
+    改成一排横滑，想看别的往左滑。 */
+ #chips{flex-wrap:nowrap;overflow-x:auto;padding:6px 10px;gap:6px;scrollbar-width:none}
+ #chips::-webkit-scrollbar{display:none}
+ #chips>*{flex:0 0 auto}
+ /* 收起对话区：有行程以后大部分时间在看出行安排，聊天框缩成一条输入栏，
+    行程和地图各得一点高度。点 💬 随时展开。 */
+ body.side-min #side{flex:0 0 50px}
+ body.side-min #chatlog,body.side-min #chips{display:none}
+ #sidetoggle{margin-left:6px;border:1px solid var(--line);background:#fff;border-radius:8px;
+   padding:4px 9px;font-size:13px;font-family:inherit;cursor:pointer;color:var(--sub)}
+ body.side-min #sidetoggle{color:var(--red);border-color:#f0c9c2;background:#fff6f4}
+}
+</style>
+</head>
+<body class="mtab-map">
+<header><h1>🌏 粤游通</h1><span style="font-size:12.5px">广东旅游规划 Agent · 路线 / 美食 / 攻略RAG / 高铁 / 天气 / 订票</span><span id="pill" class="mode"></span></header>
+<main>
+  <div id="side">
+    <div id="chatlog"><div class="msg bot">你好！我是粤游通 😄<br>告诉我这几件事，直接出方案：<br>① 从哪出发（如“广州出发”；没说我会先问一句）<br>② 去哪（市/区，如“三水区”）<br>③ 几天（如“一日游”）<br>④ 玩法（漂流/爬山/海滩/亲子…）<br>⑤ 同行人群（可选：亲子游/情侣游/同学游/带爸妈…）<br>⑥ 人均预算（可选，如“预算300”）<br>⑦ 出行日期（可选）<br><br>例：<b>广州出发 三水区一日游 漂流爬山 预算300</b><br>或直接点名景点：广州出发 规划 广州塔 沙面 珠江夜游 2天<br>行程出来以后，直接说“把白云山加到第二天”“撤掉沙面”也能改</div></div>
+    <div id="chips"></div>
+    <div id="inputbar"><input id="q" placeholder="输入需求，如：广州出发 潮州古城 广济桥 2天" autocomplete="off"><button onclick="send()">发送</button></div>
+  </div>
+  <div id="vsplit" title="左右拖动调整对话栏宽度，双击恢复默认"></div>
+  <div id="right">
+    <div id="mtabs">
+      <button class="on" data-tab="map" onclick="setMobileTab('map')">🗺 看地图</button>
+      <button data-tab="days" onclick="setMobileTab('days')">🧾 看行程</button>
+      <span id="mtabinfo"></span>
+      <button id="sidetoggle" onclick="toggleSide()" title="收起或展开下面的对话区">💬</button>
+    </div>
+    <div id="mapbar">
+      <button id="maptoggle" data-mobile-hide="1" onclick="toggleMap()" aria-expanded="false" title="展开或收起地图">🗺 地图</button>
+      <span class="tbsep"></span>
+      <button data-keep="1" onclick="smartBtn()">🎯 智能方案</button>
+      <span class="tbsep"></span>
+      <button data-keep="1" onclick="weatherBtn()">🌦 行程天气</button>
+      <button onclick="trainsBtn()">🚄 城际高铁</button>
+      <button onclick="hotelsBtn()">🏨 住宿建议</button>
+      <span class="tbsep"></span>
+      <button onclick="gaodeBtn()">🗺 高德导航</button>
+      <button data-mobile-hide="1" onclick="mobileBtn()">📱 手机访问</button>
+      <button data-keep="1" onclick="exportBtn()">📄 导出PDF</button>
+      <div id="pacedate">
+        <span>节奏</span>
+        <select id="pace">
+          <option value="standard">标准</option><option value="compact">紧凑</option><option value="relaxed">从容</option>
+        </select>
+        <span>出发</span>
+        <input type="date" id="startdate">
+      </div>
+      <button id="morebtn" onclick="toggleSheet()">⋯ 更多</button>
+    </div>
+    <div id="pickerbar">
+      <span style="font-size:12px;color:var(--sub);flex-shrink:0">📍 景点库</span>
+      <select id="citysel" style="font-size:12.5px;padding:4px 6px;border:1px solid var(--line);border-radius:8px"></select>
+      <div id="spotchips" style="display:flex;gap:6px;overflow-x:auto;flex:1"></div>
+    </div>
+    <div id="map"><div id="mapmask">地图组件未加载（不影响行程规划与对话）</div><button id="mapcollapse" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();collapseMap()" title="收起地图">收起地图</button></div>
+    <div id="splitbar" title="上下拖动调整地图与行程区高度，双击恢复默认"></div>
+    <div id="days">
+      <div class="emptycard wide" id="empty">
+        <h2>想怎么玩？挑一条，或者直接跟我说</h2>
+        <p>点下面任意一条，两秒出路线；也可以直接在左边说“三水区一日游 漂流爬山 预算300”。<br>行程出来以后，说“把白云山加到第二天”“撤掉沙面”就能接着改。</p>
+        <div class="emptygrid">
+          <button class="emptybtn" onclick="quick('广州出发 规划 广州塔 沙面 陈家祠 珠江夜游 2天')">
+            <b>广州经典 2 日</b><span>广州塔 · 沙面 · 陈家祠 · 珠江夜游</span><i>点一下出路线 →</i>
+          </button>
+          <button class="emptybtn" onclick="quick('广州出发 规划 潮州古城 广济桥 韩文公祠 2天')">
+            <b>潮州古城 2 日</b><span>潮州古城 · 广济桥 · 韩文公祠</span><i>点一下出路线 →</i>
+          </button>
+          <button class="emptybtn" onclick="quick('广州出发 三水区一日游 漂流 爬山 预算300')">
+            <b>三水漂流 1 日</b><span>说个玩法就排，不用自己挑景点</span><i>点一下出方案 →</i>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+<div id="sheet" onclick="if(event.target===this)closeSheet()">
+  <div id="sheetbox">
+    <div class="sheethead"><b>更多操作</b><button onclick="closeSheet()">关闭</button></div>
+    <div id="sheetacts"></div>
+    <div id="sheetctl"></div>
+  </div>
+</div>
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script>
+// 万一 Leaflet 没加载（文件缺失/被网关拦），给出一套空壳 API：地图空白但按钮、
+// 对话、行程卡照常可用。否则 L.map 在顶层抛 TypeError，后面的整段脚本都不执行。
+const HAS_LEAF=typeof L!=='undefined';
+if(!HAS_LEAF){
+  const stub=()=>{const o={addTo:()=>o,remove:()=>{},setView:()=>o,on:()=>o,fitBounds:()=>o,
+    removeLayer:()=>{},removeControl:()=>{},invalidateSize:()=>{},getZoom:()=>7,addLayer:()=>o};
+    return o};
+  window.L={map:stub,tileLayer:stub,control:stub,divIcon:stub,marker:stub,polyline:stub,
+    circle:stub,DomUtil:{create:()=>document.createElement('div')},DomEvent:{disableClickPropagation(){}}};
+}
+// 访问令牌（云部署保护）：URL带token时存入，所有请求自动携带
+const _qp=new URLSearchParams(location.search);
+if(_qp.get('token')) localStorage.setItem('yt_token',_qp.get('token'));
+const _ytTok=localStorage.getItem('yt_token')||'';
+const _rawFetch=window.fetch.bind(window);
+window.fetch=(u,o={})=>{o.headers={...(o.headers||{}),...(_ytTok?{Authorization:'Bearer '+_ytTok}:{})};return _rawFetch(u,o)};
+const DAYS_COLORS=['#e74c3c','#2980b9','#27ae60','#8e44ad','#f39c12','#16a085','#d35400','#c0392b'];
+// 图片没加载前的占位：给 src 一个透明像素，别让浏览器去打 /api/img?url= 空参数
+const BLANK='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+// 地图默认折叠：第一次展开前不初始化 Leaflet，也不请求瓦片；展开时才创建。
+const MAP_OPEN_KEY='yt_map_open';
+let map=null,tileLayer=null,tileIdx=0,tileErrors=0,mapNeedsFit=false;
+// 底图瓦片源（主：高德新域名 wprd；备：腾讯），瓦片连续失败自动切换
+const TILE_PROVIDERS=[
+ {name:'高德',url:'https://wprd0{s}.is.autonavi.com/appmaptile?style=7&x={x}&y={y}&z={z}',subdomains:'1234'},
+ {name:'腾讯',url:'https://rt{s}.map.gtimg.com/tile?z={z}&x={x}&y={y}&style=4',subdomains:'0123'},
+];
+function useTile(i){if(!map)return;if(tileLayer)map.removeLayer(tileLayer);tileErrors=0;
+ tileLayer=L.tileLayer(TILE_PROVIDERS[i].url,{subdomains:TILE_PROVIDERS[i].subdomains,maxZoom:18,attribution:TILE_PROVIDERS[i].name+'地图'}).addTo(map)}
+function initMap(){
+ if(map)return map;
+ if(!HAS_LEAF){const mask=document.getElementById('mapmask');if(mask)mask.style.display='flex';}
+ map=L.map('map',{scrollWheelZoom:true}).setView([23.3,113.7],7);
+ tileLayer=null;tileIdx=0;tileErrors=0;
+ useTile(0);
+ map.on('tileerror',()=>{tileErrors++;if(tileErrors>10&&tileIdx<TILE_PROVIDERS.length-1){tileIdx++;useTile(tileIdx);addMsg('bot',`⚠ 底图${TILE_PROVIDERS[tileIdx-1].name}加载失败，已自动切换为${TILE_PROVIDERS[tileIdx].name}底图`)}});
+ redrawMap();
+ return map;
+}
+function fitMapToLastDays(){
+ if(!map)return;
+ const bounds=[];
+ (lastDays||[]).forEach(d=>(d.visits||[]).forEach(v=>bounds.push(wgs2gcj(v.lat,v.lng))));
+ if(bounds.length)map.fitBounds(bounds,{padding:[40,40]});
+ mapNeedsFit=false;
+}
+function redrawMap(){
+ if(!map)return;
+ dayLayers.forEach(arr=>(arr||[]).forEach(l=>map.removeLayer(l)));
+ Object.keys(markerMap).forEach(id=>map.removeLayer(markerMap[id]));
+ dayLayers=[];markerMap={};dayToken={};
+ const bounds=[];
+ (lastDays||[]).forEach((d,di)=>drawDay(d,di,bounds));
+ if(bounds.length){map.fitBounds(bounds,{padding:[40,40]});mapNeedsFit=false;}
+ drawLegend(lastDays||[]);
+}
+let lastDays=[], markerMap={};
+document.querySelector('#inputbar input').addEventListener('keydown',e=>{if(e.key==='Enter')send()});
+// 常用引导只露 4 条，剩下的收进“更多”——左栏 360px 宽时六条会把欢迎语挤没
+(function(){
+  // 出发城市写进示例：不说起点会先被问一句，示例里带上最省事
+  const top=['广州出发 规划 广州塔 沙面 珠江夜游 2天','广州出发 三水区一日游 漂流 爬山 预算300','广州出发 亲子游 长隆野生动物世界 1天','广州出发 情侣游 广州塔 珠江夜游 1天'];
+  const more=['广州出发 同学游 长隆欢乐世界 1天','广州出发 潮州古城 广济桥 韩文公祠 2天','广州出发 带爸妈 陈家祠 沙面 1天',
+    '广州必吃美食','广州塔 攻略','入库 广州塔 长隆野生动物世界','订票 广州塔 2026-11-01 2人','广州明天天气','查高铁 广州 潮州'];
+  const box=document.getElementById('chips');
+  const add=t=>{const c=document.createElement('span');c.className='chip';c.textContent=t;
+    c.onclick=()=>quick(t);box.appendChild(c)};
+  top.forEach(add);
+  const tog=document.createElement('span');tog.className='chip';tog.textContent='更多 ▾';
+  tog.style.color='var(--sub)';tog.style.borderColor='var(--line)';
+  tog.onclick=()=>{tog.remove();more.forEach(add)};
+  box.appendChild(tog);
+})();
+function quick(t){document.getElementById('q').value=t;send()}
+// 后端问起点/确认人群时会带一行“【点选】a｜b｜c”，渲染成可点的胶囊（点一下即发送该短语）
+function optchips(s){
+  return s.replace(/^【点选】(.+)$/gm,(m,line)=>'<div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">'+
+    line.split('｜').map(x=>{const t=x.replace(/[^\w\u4e00-\u9fa5]/g,'');
+      return `<span class="chip" onclick="quick('${t}')">${x}</span>`}).join('')+'</div>');
+}
+function renderReply(s){return linkify(md(s))}
+function addMsg(cls,text){const d=document.createElement('div');d.className='msg '+cls;d.innerHTML=renderReply(text);document.getElementById('chatlog').appendChild(d);document.getElementById('chatlog').scrollTop=1e9;return d}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
+// 轻量 Markdown：模型爱输出 **加粗** 和 - 列表，直接显示会满屏星号。
+// 先转义再做替换，标签都是自己生成的，不会被内容注入。
+function md(s){
+  return esc(s)
+    .replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>')
+    .replace(/^#{1,4}\s*(.+)$/gm,'<b>$1</b>')
+    .replace(/^[-*]\s+/gm,'• ')
+    .replace(/^\s*---+\s*$/gm,'');
+}
+function linkify(s){s=optchips(s);return s.replace(/(https?:\/\/[^\s<）)"'&]+)/g,'<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>')}
+async function send(){
+  const q=document.getElementById('q').value.trim();if(!q)return;
+  // 对话区收起着就发消息，回复看不见，等于白问：先展开
+  if(document.body.classList.contains('side-min'))toggleSide(false);
+  document.getElementById('q').value='';addMsg('user',q);
+  const d=addMsg('bot','…');
+  let full='',thought='',ok=false,gotPlan=false,filesEv=null;
+  const thinkBox=()=>thought?'<details class="think-box" style="margin:6px 0;font-size:12px;color:#888"><summary>💭 思考过程（折叠）</summary><div style="white-space:pre-wrap;margin-top:4px">'+esc(thought)+'</div></details>':'';
+  // 每个增量都整段重画 innerHTML，一段长回答是几百次重排（内容越长越慢）。
+  // 攒到下一帧再画，肉眼仍是逐字出现。
+  let dirty=false,rafId=0;
+  const paint=()=>{if(!dirty)return;dirty=false;d.innerHTML=renderReply(full)+thinkBox();
+    document.getElementById('chatlog').scrollTop=1e9};
+  const schedule=()=>{dirty=true;
+    if(!rafId)rafId=requestAnimationFrame(()=>{rafId=0;paint()})};
+  const flush=()=>{if(rafId){cancelAnimationFrame(rafId);rafId=0}paint()};
+  try{
+    const r=await fetch('/api/chat/stream',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text:q,trip_id:window._tripId||null})});
+    // 401/500 时回来的是 JSON 错误体，不是 SSE：当流去解析只会读出一堆无意义的行
+    if(!r.ok){
+      d.innerHTML=esc(r.status===401?'访问令牌失效或未通过，刷新页面重新输入令牌'
+                                    :('服务端返回 '+r.status+'，稍后再试'));
+      return;
+    }
+    const reader=r.body.getReader();const dec=new TextDecoder();let buf='';
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      buf+=dec.decode(value,{stream:true});let i;
+      while((i=buf.indexOf('\n'))>=0){
+        const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
+        if(!line.startsWith('data:'))continue;
+        try{
+          const ev=JSON.parse(line.slice(5).trim());
+          if(ev.type==='text'){full+=ev.delta;ok=true;schedule()}
+          else if(ev.type==='thinking'){thought+=ev.delta;schedule()}
+          else if(ev.type==='status'){flush();d.innerHTML=renderReply(full)+thinkBox()+(full?'\n':'')+'⏳ '+esc(ev.text);document.getElementById('chatlog').scrollTop=1e9}
+          // 对话里改了行程（加/撤景点、重新规划）：后端已经把新数据算好，直接重画
+          else if(ev.type==='plan'){gotPlan=true;if(ev.trip_id)setTripId(ev.trip_id);render(ev)}
+          else if(ev.type==='files'){filesEv=ev}
+        }catch(e){}
+      }
+    }
+    flush();
+    // 对话里导出过：文本行程书后面挂 HTML/MD 直开按钮，PDF 好了再推一条
+    if(filesEv){
+      if(filesEv.files&&filesEv.files.length)d.insertAdjacentHTML('beforeend',fileBtns(filesEv.files));
+      if(filesEv.pdf_job)watchPdf(filesEv.pdf_job);
+    }
+  }catch(e){/* 流式失败 → 回退 */}
+  if(!ok){
+    try{
+      const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({text:q,trip_id:window._tripId||null})});
+      if(!r.ok){d.innerHTML=esc('服务端返回 '+r.status+'，稍后再试');return}
+      const j=await r.json();full=j.reply||'（没有拿到回复）';d.innerHTML=renderReply(full);
+      if(j.plan){gotPlan=true;if(j.plan.trip_id)setTripId(j.plan.trip_id);render(j.plan)}
+      if(j.files&&j.files.length)d.insertAdjacentHTML('beforeend',fileBtns(j.files));
+      if(j.pdf_job)watchPdf(j.pdf_job);
+    }catch(e){d.textContent='请求失败：'+e}
+  }
+  const am=q.match(/采用\s*方案\s*([ABCabc])/);
+  if(am){
+    try{const r=await fetch('/api/adopt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({letter:am[1].toUpperCase()})});
+      const j=await r.json();if(j.ok)render(j);}catch(e){}
+  }else if(!gotPlan&&/规划|已为/.test(q+full)){await refreshPlan(q)}
+}
+async function refreshPlan(q){
+  const m=q.match(/规划\s+(.+?)(\s+(\d+)\s*天)?$/);
+  if(!m)return;
+  const names=m[1].replace(/\d+天/g,'').split(/[\s,，、]+/).filter(Boolean);
+  if(!names.length)return;
+  const date=document.getElementById('startdate').value||null;
+  const pace=document.getElementById('pace').value||'standard';
+  // 聊天里说了“从X出发”就带上；没说起点的请求会被后端拦下来问一句（ok:false），这里直接忽略
+  const om=q.match(/([一-龥]{2,4})\s*出发/);
+  const local=/就在当地|不用管|就在本地/.test(q);
+  const r=await fetch('/api/plan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({spots:names,days:m[3]?+m[3]:null,date,pace,origin:om?om[1]:'',origin_local:local})});
+  const j=await r.json(); if(!j.ok)return;
+  render(j);
+}
+// WGS84 → GCJ02（与高德底图/路线同一坐标系）
+function wgs2gcj(lat,lng){const PI=Math.PI,a=6378245.0,ee=0.00669342162296594323;
+ function t(x,y){let r=-100+2*x+3*y+0.2*y*y+0.1*x*y+0.2*Math.sqrt(Math.abs(x));
+  r+=((20*Math.sin(6*x*PI)+20*Math.sin(2*x*PI))*2)/3;r+=((20*Math.sin(y*PI)+40*Math.sin(y/3*PI))*2)/3;
+  r+=((160*Math.sin(y/12*PI)+320*Math.sin(y*PI/30))*2)/3;return r}
+ if(!(lng>72&&lng<138&&lat>18&&lat<54))return[lat,lng];
+ let dlat=t(lat-35,lng-105),dlng=t(lat,lng-105);const radlat=lat/180*PI;
+ let magic=1-ee*Math.sin(radlat)*Math.sin(radlat);const sq=Math.sqrt(magic);
+ dlat=(dlat*180)/((a*(1-ee))/(magic*sq)*PI);dlng=(dlng*180)/(a/sq*Math.cos(radlat)*PI);
+ return[lat+dlat,lng+dlng]}
+async function gaodeBtn(){
+  const vs=lastDays.flatMap(d=>d.visits);
+  if(!vs.length){addMsg('bot','先规划一条路线，我帮你一键跳高德导航～');return}
+  const g=vs.map(v=>wgs2gcj(v.lat,v.lng));
+  const f=g[0],t2=g[g.length-1];
+  const via=g.slice(1,-1).map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';');
+  const url='https://uri.amap.com/navigation?from='+f[1].toFixed(6)+','+f[0].toFixed(6)+',行程起点'
+    +'&to='+t2[1].toFixed(6)+','+t2[0].toFixed(6)+',行程终点'
+    +'&mode=car&policy=1&src=ytong&coordinate=gaode&callnav=0'
+    +(via?'&via='+encodeURIComponent(via):'');
+  addMsg('bot','🗺 已为你打开高德导航（全程'+vs.length+'个景点作为途经点）：\n'+url);
+  window.open(url,'_blank');
+}
+// 地图右下角天数图例：多天时线是不同颜色，得让人知道哪条是哪天
+let legendCtl=null;
+function drawLegend(days){
+  if(!map)return;
+  if(legendCtl){try{map.removeControl(legendCtl)}catch(e){}legendCtl=null}
+  if(!days||days.length<2)return;
+  legendCtl=L.control({position:'bottomright'});
+  legendCtl.onAdd=function(){
+    const d=L.DomUtil.create('div','maplegend');
+    d.innerHTML=days.map((dd,i)=>
+      `<div><i style="background:${DAYS_COLORS[i%DAYS_COLORS.length]}"></i>第 ${dd.index} 天 · ${dd.visits.length} 个景点</div>`).join('');
+    L.DomEvent.disableClickPropagation(d);
+    return d;
+  };
+  legendCtl.addTo(map);
+}
+// 复制链接。手机通过局域网 http 打开时没有 navigator.clipboard（只在安全上下文里有），
+// 得退回 execCommand，否则按钮点了像没反应
+function copyLink(txt,btn){
+  const ok=()=>{if(!btn)return;const o=btn.textContent;btn.textContent='已复制';
+    setTimeout(()=>btn.textContent=o,1400)};
+  const legacy=()=>{
+    const ta=document.createElement('textarea');ta.value=txt;
+    ta.style.cssText='position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta);ta.select();
+    try{document.execCommand('copy');ok()}catch(e){prompt('手动复制这个链接：',txt)}
+    ta.remove();
+  };
+  if(navigator.clipboard&&window.isSecureContext){
+    navigator.clipboard.writeText(txt).then(ok).catch(legacy);
+  }else legacy();
+}
+// 地图展开/收起：默认折叠，桌面状态记 localStorage；手机端 mtabs 独立控制，
+// 不写桌面偏好。展开时才懒创建 Leaflet 并 invalidateSize，防止瓦片错位。
+function isMobile(){return window.matchMedia('(max-width:820px)').matches;}
+function isMapOpen(){return document.body.classList.contains('map-open');}
+function syncMapToggle(){
+  const b=document.getElementById('maptoggle');
+  if(!b)return;
+  const on=isMapOpen();
+  b.classList.toggle('active',on);
+  b.setAttribute('aria-expanded',on?'true':'false');
+  b.textContent=on?'🗺 收起地图':'🗺 地图';
+}
+function setMapOpen(open,opts){
+  const on=!!open;
+  document.body.classList.toggle('map-open',on);
+  if(on){
+    if(!map)initMap();
+    if(map){
+      map.invalidateSize();
+      requestAnimationFrame(()=>{if(map)map.invalidateSize()});
+      setTimeout(()=>{
+        if(!map)return;
+        map.invalidateSize();
+        if(mapNeedsFit)fitMapToLastDays();   // 折叠期间重画过行程，展开后再居中
+      },80);
+    }
+  }
+  if(opts&&opts.save){try{localStorage.setItem(MAP_OPEN_KEY,on?'1':'0')}catch(e){}}
+  syncMapToggle();
+}
+function toggleMap(){
+  if(isMobile())setMobileTab(isMapOpen()?'days':'map');
+  else setMapOpen(!isMapOpen(),{save:true});
+}
+function collapseMap(){
+  if(isMobile())setMobileTab('days');
+  else setMapOpen(false,{save:true});
+}
+// 手机端：“看地图”展开地图，“看行程”折叠地图；桌面保存的折叠偏好不受影响。
+function setMobileTab(t){
+  const days = t==='days';
+  document.body.classList.toggle('mtab-days',days);
+  document.body.classList.toggle('mtab-map',!days);
+  document.querySelectorAll('#mtabs button[data-tab]').forEach(b=>{
+    const on=b.dataset.tab===t;
+    b.classList.toggle('on',on);
+    b.title = on?'':(b.dataset.tab==='map'?'展开地图看看':'折叠地图，多留地方看行程');
+  });
+  if(isMobile()){
+    setMapOpen(!days,{save:false});
+  }else if(map){
+    setTimeout(()=>{if(map)map.invalidateSize()},30);
+  }
+}
+// 对话区收起只留输入栏。收起后 #right 变高，地图若已展开要重新量一次尺寸，
+// 不然底下一截瓦片是空的。图标固定用 💬，靠 CSS 的红色高亮表示当前是收起态，
+// 换字形容易变成豆腐块（U+1F5D5 在多数中文字体里没有）。
+function toggleSide(min){
+  const on = min===undefined ? !document.body.classList.contains('side-min') : min;
+  document.body.classList.toggle('side-min',on);
+  const btn=document.getElementById('sidetoggle');
+  if(btn)btn.title = on?'展开对话记录':'收起对话记录，给行程腾地方';
+  if(map)setTimeout(()=>{if(map)map.invalidateSize()},30);
+}
+// 手机屏幕放不下九个动作，横着滑又容易滑过头。常用的三个留在工具栏，其余和
+// “节奏/出发日期”整组搬进底部抽屉。注意是搬不是复制：按钮的 onclick 和
+// 下拉框的 change 监听都还挂在原来的元素上，搬完照样生效。
+function setupMobileBar(){
+  if(!window.matchMedia('(max-width:820px)').matches)return;
+  const acts=document.getElementById('sheetacts'),ctl=document.getElementById('sheetctl');
+  if(!acts||!ctl)return;
+  document.querySelectorAll('#mapbar>button').forEach(b=>{
+    if(b.id==='morebtn'||b.dataset.keep)return;
+    if(b.dataset.mobileHide){b.remove();return}   // 在手机上看自己的二维码没有意义
+    acts.appendChild(b);
+  });
+  document.querySelectorAll('#mapbar .tbsep').forEach(s=>s.remove());
+  const pd=document.getElementById('pacedate');
+  if(pd)ctl.appendChild(pd);
+}
+function toggleSheet(){document.getElementById('sheet').classList.toggle('open')}
+function closeSheet(){document.getElementById('sheet').classList.remove('open')}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
+setupMobileBar();
+// 空档卡片：景点之间的空档挂在对应景点前，收尾空档挂在整张卡最后，样式一样
+function idleHtml(x,d){
+  const relaxed=d.pace==='relaxed';
+  const label=relaxed?'自由活动/午餐休息/附近歇脚':((x.minutes!=null&&x.minutes<=120)?'自由活动/午餐休息':'自由活动/休息');
+  const picks=!relaxed&&(x.minutes==null||x.minutes>120)&&x.picks&&x.picks.length;
+  return `<div class="idle">⏳ ${x.span} 空档 ${x.hours}，${label}${x.lunch?`<div class="idlepick" style="color:#a0640a">🍜 午饭就在这段里解决：${x.lunch}</div>`:''}${picks?`<div class="idlepick">可加：${x.picks.map(p=>`<button class="pickbtn" onclick="addSpot(${d.index},'${p.id}')">＋ ${p.name}<i>${p.dur}·${p.ticket}</i></button>`).join('')}</div>`:((!relaxed&&x.minutes!=null&&x.minutes>120)?'<div class="idlepick" style="color:#8a94a0">周边没有合适的可加景点，适合逛街/休息</div>':'')}</div>`;
+}
+let dayLayers=[],dayEls=[],dayToken={};
+function summaryHtml(j){
+  // 总览条：天数/里程/门票，宽屏下一眼看完，不用翻到每张卡里找
+  const nSpot=j.days.reduce((n,d)=>n+d.visits.length,0);
+  const d0=j.days[0]&&j.days[0].date_label;
+  return `<div class="tripsum wide"><span><b>${j.days.length}</b> 天行程</span><span class="dot">|</span>
+    <span>全程约 <b style="font-size:13.5px">${Math.round(j.total_km)}</b> km</span><span class="dot">|</span>
+    <span>门票预估 <b style="font-size:13.5px">¥${Math.round(j.ticket_total)}</b> /人 <span style="font-size:11px;color:#8a97a6">（按景点库参考价估算，实时价以平台为准）</span></span><span class="dot">|</span>
+    ${j.budget>0?`<span>${j.budget_overview || `预算 <b style="font-size:13.5px">¥${Math.round(j.budget)}</b> /人${j.budget_total!=null?`（预计人均 ¥${Math.round(j.budget_total)}）`:''}`}</span><span class="dot">|</span>`:''}
+    <span>${nSpot} 个景点</span>${j.origin?`<span>· 起点 ${j.origin}${j.origin_local?'（当地）':''}</span>`:''}${d0?`<span>· ${d0} 出发</span>`:''}
+    ${j.book_spots&&j.book_spots.length?`<span style="color:#c07000">· ${j.book_spots.length} 处需订票</span>`:''}</div>`;
+}
+function updateSummary(j){
+  const cur=document.querySelector('#days .tripsum');
+  if(cur)cur.outerHTML=summaryHtml(j);
+}
+// 一天的地图部分：编号图钉 + 虚线兜底 + 实时算路。单独拎出来是为了"只重画这一天"。
+function drawDay(d,di,bounds){
+  if(!map)return;   // 地图还折叠着/未初始化：等展开时 initMap → redrawMap 统一补画
+  const color=DAYS_COLORS[di%DAYS_COLORS.length],gpts=[],own=(dayLayers[di]=[]);
+  const token=(dayToken[di]=(dayToken[di]||0)+1);
+  d.visits.forEach((v,vi)=>{
+    const g=wgs2gcj(v.lat,v.lng);gpts.push(g);if(bounds)bounds.push(g);
+    const icon=L.divIcon({html:`<div style="background:${color};color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;border:2px #fff solid;box-shadow:0 1px 4px rgba(0,0,0,.4)">${vi+1}</div>`,className:'',iconSize:[24,24]});
+    const mk=L.marker(g,{icon}).addTo(map);
+    markerMap[v.id]=mk;
+    mk.bindPopup(`<b>${v.name}</b>（${v.city}）<br>${v.arrive}-${v.leave} · ${v.ticket}${v.need_book?' · <span style="color:#f39c12">需订票</span>':''}<br>${v.note||''}<img class="pimg" id="pimg-${v.id}" src="${BLANK}"><br><button class="pbtn" onclick="quick('订票 ${v.name}')">🎫 订票</button><button class="pbtn" style="background:#2980b9" onclick="quick('知识库问 ${v.name} 门票怎么选 几点人少')">📖 问知识库</button><a class="pbtn" style="background:#27ae60;text-decoration:none" target="_blank" href="https://uri.amap.com/navigation?to=${v.lng},${v.lat},${encodeURIComponent(v.name)}&mode=car&src=ytong&callnav=0">🧭 导航</a>`);
+    mk.on('popupopen',()=>loadImg(v.id));
+    own.push(mk);
+  });
+  if(gpts.length>1){
+    // 先画直线虚线（兜底），再拉高德真实驾车路径替换
+    const pl=L.polyline(gpts,{color,weight:3,opacity:.7,dashArray:'6 6'}).addTo(map);own.push(pl);
+    drawGeo(d.visits.map(v=>v.lat+','+v.lng).join(';'),color,pl,own,()=>dayToken[di]!==token);
+  }
+}
+function transportHtml(v){
+  if(v.transport) return v.transport;
+  const s=v.seg||{};
+  if(!s||s.intercity) return '';
+  if(s.km&&s.km<=1.5&&s.walk_min!=null&&s.walk_min>0&&s.walk_min<=20){
+    const short=[`🚶 步行约${s.walk_min}分（${Math.round(Number(s.km)*10)/10}km）`];
+    if(s.minutes>0) short.push('🚕 打车约'+s.minutes+'分'+(s.taxi_cost!=null?'·约¥'+Number(s.taxi_cost):''));
+    return short.join('｜');
+  }
+  const out=[];
+  const tr=s.transit;
+  if(tr&&typeof tr==='object'){
+    const lines=Array.isArray(tr.lines)?tr.lines.filter(Boolean):[];
+    if(lines.length){
+      const bits=[lines.join('→')];
+      const transfers=(tr.transfers!=null)?tr.transfers:(lines.length>1?lines.length-1:null);
+      if(transfers!=null) bits.push('换乘'+transfers+'次');
+      if(tr.walk_m>0) bits.push('步行'+Math.round(tr.walk_m)+'m');
+      if(tr.cost!=null&&tr.cost!=='') bits.push('约¥'+Number(tr.cost));
+      out.push('🚇 公交地铁'+(tr.minutes!=null?'约'+tr.minutes+'分':'')+'（'+bits.join('，')+'）');
+    }else if(tr.summary){
+      out.push('🚇 公交地铁'+(tr.minutes!=null?'约'+tr.minutes+'分':'')+'（'+tr.summary+'）');
+    }
+  }
+  if(s.minutes>0) out.push('🚕 打车约'+s.minutes+'分'+(s.taxi_cost!=null?'·约¥'+Number(s.taxi_cost):''));
+  if(s.walk_min) out.push('🚶 步行约'+s.walk_min+'分');
+  return out.join('｜');
+}
+function dayCardEl(d,di){
+  const color=DAYS_COLORS[di%DAYS_COLORS.length];const card=document.createElement('div');card.className='daycard';
+  card.innerHTML=`<h3><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${color}"></span>第 ${d.index} 天${d.date_label?` · ${d.date_label}`:''}${d.weather_short?` <span class="wchip" title="${(d.weather||'').replace(/["\n\r]/g,' ')}">${d.weather_short}</span>`:''}</h3>
+    <div class="dmeta">${d.start}-${d.end} · ${d.km}km · ${d.route||d.cities.join('→')}</div>`+
+    (d.depart&&d.depart.from?`<div class="xfer" title="第 1 天上午在路上，不是景点排漏了">⇢ ${d.depart.span} 从${d.depart.from}出发去${d.depart.to}<i>${d.depart.km}km</i></div>`:'')+
+    d.visits.map(v=>((d.idles||[]).filter(x=>x.before===v.name).map(x=>idleHtml(x,d)).join(''))+`<div class="vrow" title="点一下在地图上定位" onclick="focusSpot(event,${v.lat},${v.lng},'${v.id}')"><img class="vimg" id="cimg-${v.id}" src="${BLANK}"><div class="vmain">
+      <div class="vtime">${v.arrive}-${v.leave}${v.travel_min>10?` · 车程${v.travel_min}分钟`:''}</div>
+      <div class="vname">${v.name} <span style="font-weight:400;font-size:12px;color:var(--sub)">${v.ticket}</span>${v.need_book?'<span class="bk">需订票</span>':''}<button class="vdel" title="从行程里撤掉这个景点" onclick="delSpot(${d.index},'${v.id}')">×</button></div>
+      ${transportHtml(v)?`<div class="vtrans" style="font-size:12px;color:#5b6b7c;margin-top:2px">${transportHtml(v)}</div>`:''}
+      <div class="vtags">${v.tags.slice(0,3).map(t=>'#'+t).join(' ')}${v.note?' · '+v.note:''}</div></div></div>`).join('')+
+    (d.idles||[]).filter(x=>!x.before).map(x=>idleHtml(x,d)).join('')+
+    (d.transfer&&d.transfer.to?`<div class="xfer" title="这段大车程不在景点里，但确实占掉半天">⇢ ${d.transfer.span?d.transfer.span+' ':''}${d.transfer.hint}<i>${d.transfer.km}km</i></div>`:'')+
+    (d.lunch&&!d.lunch_in_idle?`<div class="meals">🍜 ${d.lunch}</div>`:'')+(d.dinner?`<div class="meals">🍚 ${d.dinner}</div>`:'')+
+    (d.stay&&d.stay.text?`<div class="staynote"><span>🏨 ${d.stay.text}</span><button class="stayq" onclick="quick('${d.stay.city}${d.stay.area||''} 住宿推荐')">查住宿</button></div>`:'');
+  return card;
+}
+function render(j, keep=false){
+  lastDays=j.days; window._lastPlan=j;
+  // 起点跟着当前行程走：改节奏/日期重排时要带回后端，不然会被要求重新确认起点
+  window._lastOrigin=j.origin||''; window._lastOriginLocal=!!j.origin_local;
+  window._lastOriginPoint=j.origin_point||null;
+  const mi=document.getElementById('mtabinfo');
+  if(mi&&j.days&&j.days.length)mi.textContent=j.days.length+'天 · '+Math.round(j.total_km)+'km';
+  // 第一次拿到行程时，手机上直接翻到行程页——刚规划完要看的本来就是行程
+  if(!window._hadPlan&&j.days&&j.days.length){
+    window._hadPlan=true;
+    if(window.matchMedia('(max-width:820px)').matches)setMobileTab('days');
+  }
+  if(!keep){
+    // 全量重画：先把每个图层（图钉、虚线、真实路径）从地图上摘干净，再重建。
+    // 地图尚未懒初始化时只清数组，展开后 redrawMap 会按 lastDays 补画。
+    if(map){
+      dayLayers.forEach(arr=>(arr||[]).forEach(l=>map.removeLayer(l)));
+      Object.keys(markerMap).forEach(id=>map.removeLayer(markerMap[id]));
+    }
+    markerMap={};dayLayers=[];dayEls=[];dayToken={};
+  }
+  // 控件跟着当前行程走。从对话、示例卡、分享链接恢复的行程都没经过这两个控件，
+  // 不回填的话，下次只改节奏就会把出发日期一起改回空值（天气、日期标签跟着没）。
+  const dateEl=document.getElementById('startdate'),paceEl=document.getElementById('pace');
+  if(j.days&&j.days[0]&&j.days[0].date&&dateEl)dateEl.value=j.days[0].date;
+  if(j.pace&&paceEl)paceEl.value=j.pace;
+  const bounds=[];
+  if(j.trip_url){window._tripUrl=location.origin+j.trip_url}
+  if(j.trip_id)setTripId(j.trip_id);
+  if(map){
+    j.days.forEach((d,di)=>drawDay(d,di,bounds));
+    if(isMapOpen()&&bounds.length)map.fitBounds(bounds,{padding:[40,40]});
+    else if(bounds.length)mapNeedsFit=true;   // 折叠时 fitBounds 会按 0 尺寸算，展开后再居中
+    drawLegend(j.days);
+  }
+  // 行程卡
+  const el=document.getElementById('days');
+  if(!keep) el.innerHTML='';
+  else el.insertAdjacentHTML('beforeend','<div class="wide" style="border-top:1px dashed #ddd;margin:6px 0"></div>');
+  if(!keep && window._tripUrl){
+    el.insertAdjacentHTML('afterbegin',
+      `<div class="sharebar wide" style="display:flex;align-items:center;gap:8px;background:#eef6fd;border-radius:10px;padding:8px 12px;font-size:12.5px;color:#1a5fb4">
+       <span style="white-space:nowrap">📱 分享链接：</span><a href="${window._tripUrl}" target="_blank" style="color:#1a5fb4;word-break:break-all">${window._tripUrl}</a>
+       <button onclick="copyLink(window._tripUrl,this)" style="margin-left:auto;font-size:11.5px;border:1px solid #bcd;border-radius:12px;background:#fff;color:#1a5fb4;padding:2px 10px;cursor:pointer;white-space:nowrap">复制</button></div>`);
+  }
+  if(!keep) el.insertAdjacentHTML('afterbegin',summaryHtml(j));
+  j.days.forEach((d,di)=>{
+    const card=dayCardEl(d,di);
+    el.appendChild(card);
+    if(keep)dayEls.push(card);else dayEls[di]=card;
+    d.visits.forEach(v=>loadImg(v.id));
+  });
+  if(j.book_spots&&j.book_spots.length){const w=document.createElement('div');w.className='warns wide';w.innerHTML='🎫 需订票：'+j.book_spots.join('、')+' —— 到对话里说“订票 景点名 日期 人数”';el.appendChild(w)}
+  (j.warnings||[]).forEach(t=>{const w=document.createElement('div');w.className='warns wide';w.textContent=t;el.appendChild(w)});
+}
+// 加/撤一个景点，后端只重排那一天（响应里就那一天变了）；前端原来却整份重画。
+// 这里只换那一天：撤掉它自己的图层与卡片，重画，再把总览条、图例更新掉。
+function patchDay(j,dayNo){
+  const di=(j.days||[]).findIndex(d=>d.index===dayNo);
+  const el=document.getElementById('days');
+  if(di<0||!el||!dayEls[di]){render(j,false);return}
+  const prev=(lastDays||[])[di];
+  lastDays=j.days;window._lastPlan=j;
+  const mi=document.getElementById('mtabinfo');
+  if(mi)mi.textContent=j.days.length+'天 · '+Math.round(j.total_km)+'km';
+  if(j.trip_url)window._tripUrl=location.origin+j.trip_url;
+  if(j.trip_id)setTripId(j.trip_id);
+  if(map){
+    (dayLayers[di]||[]).forEach(l=>map.removeLayer(l));
+    // 旧卡片里那些景点可能已经被撤了，图钉得跟着收
+    ((prev&&prev.visits)||[]).forEach(v=>{const mk=markerMap[v.id];if(mk){map.removeLayer(mk);delete markerMap[v.id]}});
+  }else{
+    ((prev&&prev.visits)||[]).forEach(v=>{delete markerMap[v.id]});
+  }
+  dayLayers[di]=[];
+  drawDay(j.days[di],di);
+  const card=dayCardEl(j.days[di],di);
+  dayEls[di].replaceWith(card);dayEls[di]=card;
+  j.days[di].visits.forEach(v=>loadImg(v.id));
+  updateSummary(j);
+  if(map)drawLegend(j.days);
+}
+// 每天的高德驾车路径是一次实时算路（几百毫秒，还吃配额）。加一个景点会把整份
+// 行程重画一遍，改节奏、切页签也一样——按"途经点串"缓存，只有真变了的那天才重拉。
+const GEO_CACHE=new Map(),GEO_MAX=40;
+function drawGeo(qs,color,pl,own,stale){
+  const paint=g=>{
+    if(stale&&stale())return;      // 这一天刚被重画过，旧算路结果别再往上贴
+    g.paths.forEach(seg=>{
+      if(seg&&seg.length>1){
+        const rl=L.polyline(seg,{color,weight:4,opacity:.92}).addTo(map);
+        rl.bringToBack();own.push(rl);
+      }
+    });
+    if(g.paths.every(p=>p&&p.length>1))map.removeLayer(pl);   // 真实路径齐全后移除虚线
+  };
+  const hit=GEO_CACHE.get(qs);
+  if(hit){paint(hit);return}
+  fetch('/api/route_geometry?pts='+encodeURIComponent(qs))
+    .then(r=>r.json()).then(g=>{
+      if(!g.ok||!g.paths.length)return;
+      if(GEO_CACHE.size>=GEO_MAX)GEO_CACHE.delete(GEO_CACHE.keys().next().value);
+      GEO_CACHE.set(qs,g);paint(g);
+    }).catch(()=>{});
+}
+// 折叠状态下要从地图看结果（点景点定位、加景点）时先自动展开，定位后不自动收起
+function revealMapForSpot(lat,lng,sid){
+  const mobile=isMobile(),needOpen=!isMapOpen();
+  if(mobile)setMobileTab('map');
+  else if(needOpen)setMapOpen(true,{save:true});
+  setTimeout(()=>{
+    if(!map)initMap();
+    if(!map)return;
+    map.invalidateSize();
+    map.setView(wgs2gcj(lat,lng),Math.max(map.getZoom(),14),{animate:true});
+    const mk=markerMap[sid];
+    if(mk)setTimeout(()=>{try{mk.openPopup()}catch(e){}},280);  // 等飞行动画落定再开，气泡才不会偏
+  },(mobile||needOpen)?120:0);
+}
+// 行程卡点一下 → 地图飞过去并弹出气泡，省得在一堆图钉里找
+function focusSpot(ev,lat,lng,sid){
+  if(ev.target.closest('button,a'))return;      // 删除按钮、导航链接不抢事件
+  revealMapForSpot(lat,lng,sid);
+}
+// 后端给的 thumb/full 已经是本站代理地址（第三方图源带防盗链，直连会 403）。
+// 缩略图挂了再退原图，两张都不行就留空白，别在 onerror 里互相跳。
+// 每次重画行程卡都会把每个景点再问一遍，同一个 session 里答案不会变，缓存住。
+const IMG_CACHE=new Map(),IMG_MAX=200;
+async function loadImg(id){
+  const apply=it=>['pimg-','cimg-'].forEach(p=>{const e=document.getElementById(p+id);if(!e)return;
+    e.onerror=()=>{if(it.full&&it.full!==it.thumb){e.onerror=null;e.src=it.full}};
+    e.src=it.thumb||it.full;});
+  const hit=IMG_CACHE.get(id);
+  if(hit){apply(hit);return}
+  try{const r=await fetch('/api/spot_images?id='+id+'&count=1');const j=await r.json();
+    const it=j.images&&j.images[0];
+    if(!it)return;
+    if(IMG_CACHE.size>=IMG_MAX)IMG_CACHE.delete(IMG_CACHE.keys().next().value);
+    IMG_CACHE.set(id,it);apply(it);
+  }catch(e){}
+}
+// 当前行程 id 写在 URL 上：刷新、换标签页、把链接发给自己都能接着改
+function setTripId(id){
+  if(!id)return; window._tripId=id;
+  try{const u=new URL(location.href);u.searchParams.set('trip',id);
+    history.replaceState(null,'',u.pathname+'?'+u.searchParams.toString());}catch(e){}
+}
+async function addSpot(day, id){
+  const d=addMsg('bot','正在把景点加进第 '+day+' 天…');
+  try{
+    const r=await fetch('/api/add_spot',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({day:day,spot_id:id,trip_id:window._tripId||null})});
+    const j=await r.json();
+    if(!j.ok){d.textContent='加不进去：'+(j.message||'未知原因');return}
+    // 后端只重排了这一天，前端也只重画这一天
+    try{patchDay(j,day)}catch(e){render(j,false)}
+    // 加景点本来就想在地图上看到结果：折叠着就先展开并定位到新景点
+    let added=null;
+    (j.days||[]).forEach(dd=>(dd.visits||[]).forEach(v=>{if(v.id===id)added=v;}));
+    if(added&&typeof added.lat==='number'&&typeof added.lng==='number')
+      revealMapForSpot(added.lat,added.lng,id);
+    d.textContent='✅ '+j.message+'。只重排了这一天，其它天没动；分享页已同步更新。';
+  }catch(e){d.textContent='加失败：'+e}
+}
+async function delSpot(day, id){
+  const d=addMsg('bot','正在把这个景点从第 '+day+' 天撤掉…');
+  try{
+    const r=await fetch('/api/remove_spot',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({day:day,spot_id:id,trip_id:window._tripId||null})});
+    const j=await r.json();
+    if(!j.ok){d.textContent='撤不掉：'+(j.message||'未知原因');return}
+    try{patchDay(j,day)}catch(e){render(j,false)}
+    d.textContent='✅ '+j.message+'。空出来的时间会重新给出可补的景点，点一下就加回来。';
+  }catch(e){d.textContent='撤销失败：'+e}
+}
+async function weatherBtn(){
+  const city=lastDays.length?lastDays[0].cities[0]:'广州';
+  const d=addMsg('user',city+' 明天天气怎么样');d.remove();quick(city+' 明天天气怎么样');
+}
+async function trainsBtn(){
+  const cs=[...new Set(lastDays.flatMap(d=>d.cities))];
+  quick(cs.length>=2?`查高铁 ${cs[0]} ${cs[1]}`:'查高铁 广州 潮州');
+}
+async function hotelsBtn(){
+  // 查的是“今晚睡哪”，不是“第 1 天在哪玩”。广州出发去潮州的两天行程，
+  // 晚间落脚点在潮州，拿第 1 天所在城市去问会推一堆广州酒店。
+  const nights=[...new Set(lastDays.map(d=>d.stay&&d.stay.city).filter(Boolean))];
+  if(nights.length){ quick(`推荐一下${nights[0]}的住宿`); return; }
+  const cs=lastDays.length?[...new Set(lastDays.flatMap(d=>d.cities))]:[];
+  quick(cs.length?`推荐一下${cs[0]}的住宿`:'广州 住宿推荐');
+}
+async function mobileBtn(){
+  let url=location.origin;
+  try{const j=await (await fetch('/api/lan')).json(); url=j.url;}catch(e){}
+  const d=addMsg('bot',`📱 手机访问（需与电脑同一 WiFi）：\n${url}`);
+  d.insertAdjacentHTML('beforeend',
+   `<div style="margin-top:8px"><img src="/api/qr?url=${encodeURIComponent(url)}" style="width:170px;height:170px;background:#fff;padding:8px;border-radius:10px" onerror="this.style.display='none'"></div>`);
+}
+function fileBtns(files){
+  return '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">'+
+    files.map(f=>`<a href="${f.url}${_ytTok?'&token='+encodeURIComponent(_ytTok):''}" target="_blank" style="display:inline-block;padding:4px 12px;border:1px solid #c9d8e8;border-radius:14px;background:#fff;color:#1a5fb4;text-decoration:none;font-size:12px">打开 ${f.kind.toUpperCase()}</a>`).join('')+
+    '</div>';
+}
+// PDF 在后台打，好了从这条长连接推回来；不用刷新页面，也不用来回轮询
+async function watchPdf(jid){
+  try{
+    const r=await fetch('/api/export/pdf?job='+encodeURIComponent(jid)+(_ytTok?'&token='+encodeURIComponent(_ytTok):''));
+    if(!r.ok||!r.body)return;
+    const rd=r.body.getReader(), dec=new TextDecoder(); let buf='';
+    for(;;){
+      const {done,value}=await rd.read(); if(done)break;
+      buf+=dec.decode(value,{stream:true});
+      let i;
+      while((i=buf.indexOf('\n\n'))>=0){
+        const chunk=buf.slice(0,i); buf=buf.slice(i+2);
+        const line=chunk.split('\n').find(x=>x.startsWith('data:'));
+        if(!line)continue;
+        let m; try{m=JSON.parse(line.slice(5).trim())}catch(e){continue}
+        if(m.type==='pdf'&&m.files&&m.files.length){
+          const d=addMsg('bot','📄 PDF 好了，可以直接转发：');
+          d.insertAdjacentHTML('beforeend',fileBtns(m.files));
+        }else if(m.type==='error'){
+          addMsg('bot','PDF 这次没打出来：'+m.error);
+        }
+        return;
+      }
+    }
+  }catch(e){}
+}
+async function exportBtn(){
+  const d=addMsg('bot','正在导出行程书（网页版先出来，PDF 后台再补）…');
+  try{
+    const r=await fetch('/api/export',{method:'POST'});
+    if(!r.ok){
+      d.textContent=r.status===401?'访问令牌失效或没带上，刷新页面重新输一次令牌':'导出失败：服务端返回 '+r.status;
+      return;
+    }
+    const j=await r.json();
+    // 后端返回的是对话可读的文本版行程书（# 标题 / **加粗** / - 列表 / 裸链接），走 md() 渲染
+    d.innerHTML=linkify(md(j.text));
+    // 以前只给一串路径，用户还得自己去文件夹里翻。这里直接给能点开的入口
+    if(j.files&&j.files.length)d.insertAdjacentHTML('beforeend',fileBtns(j.files));
+    if(j.pdf_job)watchPdf(j.pdf_job);
+  }catch(e){d.textContent='导出失败：'+e}
+}
+async function smartBtn(){
+  const q=document.getElementById('q').value.trim()||'三水区一日游 漂流 爬山';
+  document.getElementById('q').value='';
+  addMsg('user','[智能方案] '+q);
+  const d=addMsg('bot','正在生成方案…');
+  try{
+    const r=await fetch('/api/options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q})});
+    const j=await r.json();
+    if(!j.ok){d.textContent=j.message;return}
+    d.innerHTML=linkify(esc(`为“${j.location}”${j.days}日游生成 ${j.options.length} 个方案，点击卡片即采用 👇`));
+    renderOptions(j.options);
+  }catch(e){d.textContent='生成失败：'+e}
+}
+function renderOptions(options){
+  const el=document.getElementById('days');
+  el.innerHTML=`<div class="wide" style="font-size:13px;color:var(--sub);margin-bottom:2px">🎯 智能方案（点击任一卡片采用）</div>`;
+  const row=document.createElement('div');row.className='optrow wide';
+  options.forEach(o=>{
+    const card=document.createElement('div');card.className='optcard';
+    const route=[...new Set(o.days.flatMap(d=>d.visits.map(v=>v.name)))].join(' → ');
+    const tkm=o.total_km, price=o.ticket_total;
+    card.innerHTML=`<div><span class="optbadge">${o.letter}</span><b style="font-size:13.5px">方案 ${o.letter}</b></div>
+      <div class="optdesc">${esc(o.desc)}</div>
+      <div class="optroute">${esc(route)}</div>
+      <div class="optprice">约 ${tkm}km · 门票 ¥${price}/人 · ${o.days.length}天</div>`;
+    card.onclick=()=>adopt(o.letter);
+    row.appendChild(card);
+  });
+  el.appendChild(row);
+  // 预览第一个方案的地图
+  if(options[0]) render({...options[0],book_spots:options[0].book_spots||[],warnings:[]},true);
+}
+async function adopt(letter){
+  const d=addMsg('bot','正在采用方案 '+letter+'…');
+  try{
+    const r=await fetch('/api/adopt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({letter})});
+    const j=await r.json();
+    d.innerHTML=linkify(esc((j.message||'').split('\n').slice(0,4).join('\n')));
+    if(j.ok) render(j);
+  }catch(e){d.textContent='采用失败：'+e}
+}
+fetch('/api/kb',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})})
+  .then(r=>r.json()).then(j=>{document.querySelector('header .mode').textContent=j.text.split('\n')[0]});
+// 景点库选点器
+(async()=>{
+  try{
+    const [rs,rc]=await Promise.all([fetch('/api/spots').then(r=>r.json()),fetch('/api/cities').then(r=>r.json())]);
+    const spots=rs.spots, sel=document.getElementById('citysel'), box=document.getElementById('spotchips');
+    Object.keys(rc.cities).forEach(c=>{const o=document.createElement('option');o.value=c;o.textContent=c;sel.appendChild(o)});
+    function chips(city){
+      box.innerHTML='';
+      spots.filter(s=>s.city===city).forEach(s=>{
+        const el=document.createElement('span');
+        el.className='chip';el.style.flexShrink=0;el.textContent=s.name;
+        el.title=`${s.ticket} · ${s.duration}h${s.need_book?' · 需订票':''}`;
+        el.onclick=()=>{const q=document.getElementById('q');
+          q.value=(q.value? q.value.replace(/[，,、\s]+$/,'')+' ':'')+s.name+' ';q.focus()};
+        box.appendChild(el);
+      });
+    }
+    sel.onchange=()=>chips(sel.value); chips('广州');
+  }catch(e){}
+})();
+// 地图 ↔ 行程区可拖拽分栏（用户想把行程看全就往上一拖，选择会记住）
+(function(){
+  const bar=document.getElementById('splitbar'),mapEl=document.getElementById('map'),right=document.getElementById('right');
+  if(!bar||!mapEl||!right)return;
+  const KEY='yt_maph';
+  const apply=h=>document.documentElement.style.setProperty('--maph',Math.round(h)+'px');
+  const saved=parseFloat(localStorage.getItem(KEY));
+  if(saved>120)apply(saved);
+  let dragging=false,startY=0,startH=0;
+  const stop=()=>{dragging=false;bar.classList.remove('dragging');
+    document.body.style.userSelect='';document.body.style.cursor='';};
+  bar.addEventListener('mousedown',e=>{
+    if(!isMapOpen())return;   // 折叠时 splitbar 隐藏，拖拽逻辑只在展开态生效
+    dragging=true;e.preventDefault();bar.classList.add('dragging');
+    startY=e.clientY;startH=mapEl.getBoundingClientRect().height;   // 用位移增量，不受容器偏移影响
+    document.body.style.userSelect='none';document.body.style.cursor='row-resize';});
+  window.addEventListener('mousemove',e=>{
+    if(!dragging)return;
+    const r=right.getBoundingClientRect();
+    apply(Math.max(130,Math.min(r.height-170,startH+(e.clientY-startY))));
+  });
+  window.addEventListener('mouseup',()=>{
+    if(!dragging)return;stop();
+    localStorage.setItem(KEY,Math.round(mapEl.getBoundingClientRect().height));});
+  bar.addEventListener('dblclick',()=>{
+    localStorage.removeItem(KEY);document.documentElement.style.removeProperty('--maph');});
+  // 拖动时地图容器变了尺寸，Leaflet 需要知道，否则瓦片会错位
+  if(window.ResizeObserver)new ResizeObserver(()=>{if(map)map.invalidateSize()}).observe(mapEl);
+})();
+// 对话栏 ↔ 右侧 可拖拽调宽（宽屏下想多看点对话就往右拉，选择会记住）
+(function(){
+  const bar=document.getElementById('vsplit'),side=document.getElementById('side');
+  if(!bar||!side)return;
+  const KEY='yt_sidew';
+  const apply=w=>document.documentElement.style.setProperty('--sidew',Math.round(w)+'px');
+  const saved=parseFloat(localStorage.getItem(KEY));
+  if(saved>260)apply(saved);
+  let dragging=false,startX=0,startW=0;
+  bar.addEventListener('mousedown',e=>{
+    dragging=true;e.preventDefault();bar.classList.add('dragging');
+    startX=e.clientX;startW=side.getBoundingClientRect().width;
+    document.body.style.userSelect='none';document.body.style.cursor='col-resize';});
+  window.addEventListener('mousemove',e=>{
+    if(!dragging)return;
+    // 上限留出地图区 460px，别把右侧挤没了
+    apply(Math.max(280,Math.min(window.innerWidth-460,startW+(e.clientX-startX))));});
+  window.addEventListener('mouseup',()=>{
+    if(!dragging)return;dragging=false;bar.classList.remove('dragging');
+    document.body.style.userSelect='';document.body.style.cursor='';
+    localStorage.setItem(KEY,Math.round(side.getBoundingClientRect().width));});
+  bar.addEventListener('dblclick',()=>{
+    localStorage.removeItem(KEY);document.documentElement.style.removeProperty('--sidew');});
+})();
+// 带着 ?trip=xxx 打开时，把上次那条行程载回来（刷新不丢、链接可分享给别人接着改）
+(async()=>{
+  const tid=_qp.get('trip');
+  if(!tid)return;
+  try{
+    const r=await fetch('/api/trip/'+encodeURIComponent(tid));
+    const j=await r.json();
+    if(!j.ok){
+      addMsg('bot','这条行程找不到了（存档可能被清理过），重新规划一条就行。');
+      const u=new URL(location.href);u.searchParams.delete('trip');
+      history.replaceState(null,'',u.pathname+(u.searchParams.toString()?'?'+u.searchParams.toString():''));
+      return;
+    }
+    render(j,false);
+    addMsg('bot','已恢复上次那条 '+j.days.length+' 天行程，点按钮加/撤景点都算在这条上。');
+  }catch(e){}
+})();
+// 默认折叠：桌面仅在用户明确留下 yt_map_open=1 时展开（无记录=折叠）；
+// 手机第一次打开先看行程/引导卡，点“看地图”或点景点定位再展开。
+function applyInitialMapState(){
+  if(isMobile()){
+    setMobileTab('days');
+  }else{
+    let savedOpen=false;
+    try{savedOpen=localStorage.getItem(MAP_OPEN_KEY)==='1';}catch(e){}
+    setMapOpen(savedOpen,{save:false});
+  }
+}
+applyInitialMapState();
+// 桌面/手机视口切换：手机按 mtabs 当前页签，桌面按各自 localStorage 偏好，互不覆盖
+const _mapMq=window.matchMedia('(max-width:820px)');
+if(_mapMq.addEventListener)_mapMq.addEventListener('change',e=>{
+  if(e.matches){
+    setMobileTab(document.body.classList.contains('mtab-days')?'days':'map');
+  }else{
+    let savedOpen=false;
+    try{savedOpen=localStorage.getItem(MAP_OPEN_KEY)==='1';}catch(err){}
+    setMapOpen(savedOpen,{save:false});
+  }
+});
+// 改节奏/出发日期就地重排：不用再把需求重新说一遍。
+// 带上当前 trip_id，重排结果覆盖同一份存档，已经发出去的分享链接不会失效。
+['pace','startdate'].forEach(id=>{
+  document.getElementById(id).addEventListener('change',async ()=>{
+    const names=lastDays.flatMap(d=>d.visits.map(v=>v.name));
+    if(!names.length)return;
+    // 控件可能还没回填（比如刚恢复的存档），退回当前行程第一天的日期，
+    // 否则改节奏会把日期悄悄改成"未指定"
+    const keepDate=document.getElementById('startdate').value||(lastDays[0]&&lastDays[0].date)||null;
+    // 跟着改的那个控件说了算：改日期就用新日期，改节奏就沿用旧日期
+    const date=id==='startdate'?(document.getElementById('startdate').value||null):keepDate;
+    const what=id==='pace'?'节奏':'出发日期';
+    const d=addMsg('bot','正在按新的'+what+'重排 '+names.length+' 个景点…');
+    try{
+      const r=await fetch('/api/plan',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({spots:names,days:lastDays.length,
+          date:date,
+          pace:document.getElementById('pace').value||'standard',
+          origin:window._lastOrigin||'',origin_local:!!window._lastOriginLocal,
+          origin_point:window._lastOriginPoint||null,
+          trip_id:window._tripId||null})});
+      const j=await r.json();
+      if(!j.ok){d.textContent='重排失败：'+(j.message||'未知原因');return}
+      render(j);
+      closeSheet();       // 抽屉挡着行程，改完直接收起来给用户看结果
+      if(window.matchMedia('(max-width:820px)').matches)setMobileTab('days');
+      d.textContent='✅ 已按新的'+what+'重排，'+j.days.length+' 天 / 约 '+Math.round(j.total_km)+'km，分享页同步更新。';
+    }catch(e){d.textContent='重排失败：'+e}
+  });
+});
+</script>
+</body>
+</html>

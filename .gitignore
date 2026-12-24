@@ -1,0 +1,15 @@
+# 密钥与本地产物，勿提交
+.env
+output/
+orders/
+kb/
+__pycache__/
+*.pyc
+
+# 开发过程记录，不推送
+改动日志.md
+scripts/expand_kb_round*.py
+scripts/append_new_spots.py
+scripts/demo_answer.py
+scripts/geocode_new_spots.py
+new_spots_geo.json

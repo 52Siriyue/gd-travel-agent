@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>美团旅行 · 门票预订（模拟页）</title>
+<style>
+body{font-family:"Microsoft YaHei";max-width:640px;margin:30px auto;padding:0 16px;background:#f7f7f9;color:#2c3e50}
+.box{background:#fff;border-radius:12px;padding:20px;margin-bottom:14px;box-shadow:0 2px 6px rgba(0,0,0,.06)}
+input,select,button{font-size:15px;padding:8px 12px;border-radius:8px;border:1px solid #ddd}
+button{background:#ffd100;border:0;font-weight:bold;cursor:pointer}
+.product-card{border:1px solid #eee;border-radius:10px;padding:14px;margin:8px 0;cursor:pointer}
+.product-card:hover{border-color:#ffd100}
+#search-results,#order-page{display:none}
+#order-page{background:#fffbe6;border:1px solid #ffe58f}
+</style></head>
+<body>
+
+<div class="box" id="search-box">
+  <b>美团旅行（模拟）</b> —— 景点门票搜索<br><br>
+  <input id="kw" placeholder="输入景点名，如：广州塔" style="width:60%">
+  <button id="search-btn">搜索</button>
+</div>
+
+<div class="box" id="search-results">
+  <div class="product-card" data-name="广州塔">
+    <b>【广州塔】433米白云观光大厅票 · 电子票秒发</b><br>
+    <span style="color:#e74c3c">¥150</span> 起 · 可选入园时段 · 免排队快捷入园
+  </div>
+  <div class="product-card" data-name="广州塔">
+    <b>【广州塔】塔顶户外观景+摩天轮套票</b><br>
+    <span style="color:#e74c3c">¥298</span> 起 · 含云端速降体验
+  </div>
+</div>
+
+<div class="box" id="booking" style="display:none">
+  <b>选择出行信息</b><br><br>
+  出行日期：<input id="visit-date" type="text" placeholder="YYYY-MM-DD"><br><br>
+  购买数量：<select id="ticket-count">
+    <option value="1">1 张</option><option value="2">2 张</option>
+    <option value="3">3 张</option><option value="4">4 张</option>
+  </select><br><br>
+  <button id="book-btn">立即预订</button>
+</div>
+
+<div class="box" id="order-page">
+  <b>订单确认（自动化到此为止，支付需人工完成）</b><br><br>
+  <span id="order-summary"></span><br><br>
+  <button>去支付（人工）</button>
+</div>
+
+<script>
+document.getElementById('search-btn').onclick=()=>{
+  document.getElementById('search-results').style.display='block';
+  document.getElementById('booking').style.display='block';
+};
+document.getElementById('book-btn').onclick=()=>{
+  const kw=document.getElementById('kw').value;
+  const d=document.getElementById('visit-date').value;
+  const c=document.getElementById('ticket-count').value;
+  document.getElementById('order-summary').textContent=
+    `商品：${kw||'广州塔'} 观光票 × ${c} 张 · 出行日期 ${d||'未填'}`;
+  document.getElementById('order-page').style.display='block';
+};
+</script>
+</body></html>
