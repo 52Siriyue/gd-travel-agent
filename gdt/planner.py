@@ -1308,6 +1308,26 @@ def format_options(options: list[tuple[str, str, Itinerary]]) -> str:
 
 
 TICKET_PRICE_NOTE = "按景点库参考价估算，实时价以平台为准"
+BUDGET_SCOPE_FOOD = "门票+餐饮+交通"
+BUDGET_SCOPE_NO_FOOD = "门票+交通，不含餐饮住宿"
+BUDGET_SCOPE_NO_FOOD_FULL = "门票+交通，不含餐饮、住宿"
+BUDGET_NO_FOOD_SUFFIX = "；不含餐饮、住宿"
+
+
+def ticket_estimate_text(it: Itinerary) -> str:
+    """总览/行程书共用的门票预估短句。"""
+    return f"门票预估 ¥{it.ticket_total:g}/人（{TICKET_PRICE_NOTE}）"
+
+
+def trip_stats_text(it: Itinerary) -> str:
+    """总览头行的里程与门票预估（文本总览与 Markdown 报告共用）。"""
+    return f"约 {it.total_km:g} km · {ticket_estimate_text(it)}"
+
+
+def _budget_scope(food_budget: float, *, brief: bool = False) -> str:
+    if food_budget > 0:
+        return BUDGET_SCOPE_FOOD
+    return BUDGET_SCOPE_NO_FOOD if brief else BUDGET_SCOPE_NO_FOOD_FULL
 
 
 def transport_cost_info(it: Itinerary) -> dict:
@@ -1402,10 +1422,7 @@ def budget_overview(it: Itinerary) -> str:
     total = budget_total(it)
     info = transport_cost_info(it)
     verdict = "✓ 在预算内" if total <= it.budget else f"超出 ¥{total - it.budget:g}"
-    if it.food_budget > 0:
-        scope = "门票+餐饮+交通"
-    else:
-        scope = "门票+交通，不含餐饮住宿"
+    scope = _budget_scope(it.food_budget, brief=True)
     return (f"预算 ¥{it.budget:g}/人 · 预计人均 ¥{_num_g(total)}"
             f"（{scope}；{_transport_brief(info)}，{verdict}；"
             f"门票{TICKET_PRICE_NOTE}）")
@@ -1424,10 +1441,10 @@ def budget_check_line(it: Itinerary, budget: float | None = None) -> str:
                  if info.get("taxi", 0) > 0 else "")
     if b > 0:
         verdict = ("✓ 在预算内" if total <= b else f"超出 ¥{total - b:g}")
-        suffix = "" if it.food_budget > 0 else "；不含餐饮、住宿"
+        suffix = "" if it.food_budget > 0 else BUDGET_NO_FOOD_SUFFIX
         return (f"💰 预算核查：{formula} ≈ 人均 ¥{_num_g(total)}"
                 f"（预算 ¥{b:g}，{verdict}{suffix}）{taxi_note}")
-    scope = "门票+餐饮+交通" if it.food_budget > 0 else "门票+交通，不含餐饮、住宿"
+    scope = _budget_scope(it.food_budget)
     return f"💰 预算核查：{formula} ≈ 人均 ¥{_num_g(total)}（{scope}）{taxi_note}"
 
 
@@ -1600,7 +1617,7 @@ def format_itinerary(it: Itinerary) -> str:
     """行程文本渲染（CLI/Agent 共用）。"""
     org = origin_label(it)
     lines = [f"🗺 行程总览：{len(it.days)} 天 · {len(it.spot_list())} 个景点 · "
-             f"约 {it.total_km:g} km · 门票预估 ¥{it.ticket_total:g}/人（{TICKET_PRICE_NOTE}）"
+             f"{trip_stats_text(it)}"
              + (f" · {budget_overview(it)}" if it.budget > 0 else "")
              + (f" · 起点：{org}" if org else "")
              + (f" · {PACE_CN.get(it.pace, it.pace)}节奏" if it.pace != "standard" else "")

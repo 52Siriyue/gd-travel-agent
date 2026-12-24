@@ -12,12 +12,12 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import get
+from .booking import COMPARE_PLATFORMS as _BOOKING_COMPARE_PLATFORMS
 from .planner import (Itinerary, _fmt_duration, budget_overview, origin_label, stay_hint,
-                      transport_line, TICKET_PRICE_NOTE)
+                      ticket_estimate_text, transport_line, trip_stats_text)
 
-# 比价板块固定四列（顺序即展示顺序），链接来自 booking.compare_data()["links"]
-COMPARE_PLATFORMS = [("meituan", "美团"), ("ctrip", "携程"),
-                     ("douyin", "抖音"), ("dianping", "大众点评")]
+# 比价板块固定四列（顺序即展示顺序），与订单入口共用 booking 里的唯一平台表
+COMPARE_PLATFORMS = list(_BOOKING_COMPARE_PLATFORMS)
 
 
 @dataclass
@@ -112,8 +112,7 @@ def build_markdown(bundle: ReportBundle) -> str:
     today = datetime.now().strftime("%Y-%m-%d")
     md = ["# 🌏 粤游通 · 广东行程规划书\n",
           f"> 生成时间：{today} · 起点：{origin_label(it) or '未填写'} · {len(it.days)} 天 · "
-          f"{len(it.spot_list())} 个景点 · "
-          f"约 {it.total_km:g} km · 门票预估 ¥{it.ticket_total:g}/人（{TICKET_PRICE_NOTE}）"
+          f"{len(it.spot_list())} 个景点 · {trip_stats_text(it)}"
           + (f" · {budget_overview(it)}" if it.budget > 0 else "")
           + (f" · {it.start_date} 出发" if it.start_date else "") + "\n",
           "\n## 行程总览\n"]
@@ -249,7 +248,7 @@ def build_html(bundle: ReportBundle) -> str:
     p: list[str] = ["<h1>🌏 粤游通 · 广东行程规划书</h1>"]
     p.append(f'<div class="meta">起点：{_e(origin_label(it) or "未填写")} · {len(it.days)} 天 · '
              f'{len(it.spot_list())} 个景点 · 约 {it.total_km:g} km · '
-             f'门票预估 ¥{it.ticket_total:g}/人（{_e(TICKET_PRICE_NOTE)}）'
+             f'{_e(ticket_estimate_text(it))}'
              + (f' · {_e(budget_overview(it))}' if it.budget > 0 else "")
              + f' · 生成于 {datetime.now():%Y-%m-%d}</div>')
     p.append("<h2>🗺 行程总览</h2>")

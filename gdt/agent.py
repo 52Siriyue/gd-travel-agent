@@ -25,8 +25,8 @@ from .hotels import overnight_cities, suggest_hotels
 from .images import format_images, spot_images
 from .planner import (Itinerary, _fmt_duration, budget_check_line, budget_overview,
                       format_itinerary, format_options, origin_label,
-                      plan_options, plan_route, refresh_budget_check, stay_hint, transport_line,
-                      TICKET_PRICE_NOTE)
+                      plan_options, plan_route, refresh_budget_check, stay_hint,
+                      ticket_estimate_text, transport_line, TICKET_PRICE_NOTE)
 from .rag_kb import build_kb, kb_answer
 from .search import format_food, search_food_online, search_guides_online
 from .summarizer import get_llm, summarize_food, summarize_guides
@@ -242,13 +242,7 @@ def tool_live_price(ctx: TripContext, spot: str, ask: str = "") -> str:
     data = booking.compare_data(m.name, ask)
     price, src = data["price"], data["source"]
     links = data["links"]
-    plate_links = [
-        ("美团", links["meituan"]),
-        ("携程", links["ctrip"]),
-        ("抖音", links["douyin"]),
-        ("大众点评", links["dianping"]),
-    ]
-    compare_lines = "\n".join(f"- {label}：{url}" for label, url in plate_links)
+    compare_lines = "\n".join(booking.compare_link_lines(links, skip_empty=False))
     tail = (f"\n票价随季节/票种波动，以平台当日实价为准。\n"
             f"📊 多平台比价直达：\n{compare_lines}\n"
             f"- 要下单就说订票 {m.name} 日期 人数，我生成订单草稿并打开美团购票页。")
@@ -1297,7 +1291,7 @@ def _chat_report_text(it: Itinerary, bundle: report.ReportBundle, exported: tupl
     span = f" · {it.start_date} 出发" if it.start_date else ""
     route = " → ".join(dict.fromkeys(c for d in it.days for c in d.cities))
     lines.append(f"**{len(it.days)} 天 · {len(it.spot_list())} 个景点 · 约 {it.total_km:g} km · "
-                 f"门票预估 ¥{it.ticket_total:g}/人（{TICKET_PRICE_NOTE}）{span}**"
+                 f"{ticket_estimate_text(it)}{span}**"
                  + (f"\n- 💰 {budget_overview(it)}" if it.budget > 0 else ""))
     org = origin_label(it)
     if org:

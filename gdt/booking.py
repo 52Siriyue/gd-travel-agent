@@ -604,12 +604,22 @@ def list_orders() -> list[OrderDraft]:
     return sorted((o for o in orders if o), key=lambda o: o.created_at, reverse=True)
 
 
-_COMPARE_PLATFORMS = (
+COMPARE_PLATFORMS = _COMPARE_PLATFORMS = (
     ("meituan", "美团"),
     ("ctrip", "携程"),
     ("douyin", "抖音"),
     ("dianping", "大众点评"),
 )
+
+
+def compare_link_lines(links: dict[str, str], *, skip_empty: bool = True) -> list[str]:
+    """四平台比价直达行（“- 平台：URL”）；skip_empty=False 时保留空链接占位。"""
+    out: list[str] = []
+    for key, label in COMPARE_PLATFORMS:
+        url = (links or {}).get(key) or ""
+        if url or not skip_empty:
+            out.append(f"- {label}：{url}")
+    return out
 
 
 def order_compare_links(draft: OrderDraft) -> dict[str, str]:
@@ -618,7 +628,7 @@ def order_compare_links(draft: OrderDraft) -> dict[str, str]:
     legacy = draft.links or {}
     base = _search_links(draft.spot_name)
     out: dict[str, str] = {}
-    for key, _ in _COMPARE_PLATFORMS:
+    for key, _ in COMPARE_PLATFORMS:
         out[key] = (saved.get(key)
                     or legacy.get(f"{key}_search")
                     or base.get(key)
@@ -629,12 +639,7 @@ def order_compare_links(draft: OrderDraft) -> dict[str, str]:
 def format_compare_links(links: dict[str, str],
                          title: str = "💰 多平台比价直达（实时联网参考）") -> list[str]:
     """四平台比价直达文本块（订单草稿与确认页共用）。"""
-    lines = [title]
-    for key, label in _COMPARE_PLATFORMS:
-        url = (links or {}).get(key) or ""
-        if url:
-            lines.append(f"- {label}：{url}")
-    return lines
+    return [title, *compare_link_lines(links)]
 
 
 def confirm_order(order_id: str, open_browser: bool = False) -> str:
@@ -646,7 +651,7 @@ def confirm_order(order_id: str, open_browser: bool = False) -> str:
         return "❌ 订单已取消，请重新下单。"
     draft.status = "handed_off"
     # 旧订单 JSON 可能没有 compare_links：缺项时用 compare_data 补查（30 分钟缓存）
-    need = [k for k, _ in _COMPARE_PLATFORMS]
+    need = [k for k, _ in COMPARE_PLATFORMS]
     cur_links = dict(draft.compare_links or {})
     if any(not cur_links.get(k) for k in need):
         try:
