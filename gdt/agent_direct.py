@@ -2,9 +2,15 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
-from .data_spots import CITY_CENTER, SPOTS, match_spot, match_spots_in_text
-from .geo import clean_origin_address
+from . import companion, report
+from .agent_text import (_budget_from_text, _days_from_text, _dining_ask_suffix, _pace_from_text,
+                         _split_spot_names, _text_pref_boost)
+from .agent_tools import tool_add_spot, tool_remove_spot
+from .data_spots import CITY_CENTER, SPOTS, match_spot, match_spots_in_text, spots_by_location
+from .geo import GeoPoint, clean_origin_address, haversine_km
+from .planner import format_itinerary, plan_route
 
 
 def _split_spot_names(spots: str) -> list[str]:
@@ -269,3 +275,326 @@ def _ask_origin(ctx: TripContext, req: dict) -> str:
             "- 直接回城市名就行，例如“佛山出发”\n"
             f"- 不想说起点就回“就在当地”，我{local_hint}\n"
             f"【点选】{'｜'.join(opts)}")
+
+
+# ---- 规则直通：改人群/改偏好、加减景点、城市+天数排程 ----
+COMP_SKIP = re.compile(
+r"攻略|适合吗|合适吗|开放时间|怎么玩|避坑|天气|下雨|气温|高铁|火车|住宿|酒店|导出|美食|小吃|"
+r"图片|照片|入库|知识库|订票|买票|下单|门票|多少钱|票价|在哪")
+COMP_MODIFY_SPOT = re.compile(r"加到|加进|加上|添加|增补|撤掉|去掉|删掉|移除|安排进去|顺便去")
+DIRECT_ASK = re.compile(
+r"规划|路线|行程|安排|排一?下|怎么走|"
+r"\d+\s*[天日]游?|[一二两三四五六七八九十]{1,2}\s*[天日]游?")
+DIRECT_STOP = re.compile(
+r"订票|买票|下单|天气|高铁|车次|住宿|酒店|民宿|导出|攻略|推荐|有什么|哪个好|好玩吗"
+r"|值不值|门票|开放时间|几点|怎么买|避坑|撤掉|去掉|加到")
+DIRECT_NOISE = re.compile(
+r"规划|路线|行程|安排|排一下|怎么走|帮我|帮忙|麻烦|一下|游玩|看看|"
+r"预算\s*\d+|出发|开始|"
+r"\d{4}-\d{2}-\d{2}|\d+\s*[天日]游?|[一二两三四五六七八九十]{1,2}\s*[天日]游?")
+CITY_PLAN_STOP = re.compile(
+r"订票|买票|下单|购票|预订|天气|下雨|气温|冷不冷|热不热|台风|高铁|火车|车次|动车|铁路|怎么去|"
+r"住宿|酒店|住哪|过夜|民宿|导出|报告|行程书|攻略|小红书|避坑|笔记|怎么玩|推荐|有什么|哪个好|"
+r"好玩吗|值不值|适合吗|合适吗|门票|开放时间|几点|怎么买|多少钱|票价|价格|报价|图片|照片|"
+r"长什么样|实拍|入库|知识库|美食|小吃|餐厅|觅食|撤掉|去掉|删掉|移除|加到|加进|加上|添加|"
+r"安排进去|顺便去|在哪")
+DIRECT_MAX_SPOTS_PER_DAY = 3
+DIRECT_DAY_RESERVE_MINUTES = 60
+DIRECT_GAP_SUPPLEMENT_MINUTES = 120
+
+
+def direct_companion(agent, text: str) -> str | None:
+    """改人群 / 改偏好直通：规则与 LLM 模式都先过这里。
+
+    - "其实有人带娃 / 改成情侣游 / 这次带爸妈 / 不跟朋友了，带小孩" → 显式改人群，覆盖旧画像；
+    - "不想去主题乐园 / 多安排夜景 / 老人腿脚不好别爬台阶 / 预算再省点 / 不想去长隆欢乐世界" → 改偏好；
+    - 有当前行程：立刻重排并回一句"已按XX出行重排：去掉…换成…"；
+    - 还没有行程：把人群/偏好记进 ctx，等规划时生效；
+    - 句子里要点名景点去规划/加减景点：交给 _direct_plan / _direct_edit（它们会带上刚记下的人群）。
+    """
+    t = text.strip()
+    if agent._COMP_SKIP.search(t):
+        return None
+    keys, said = companion.detect_explicit(t)
+    pref = companion.parse_pref_changes(t)
+    new_budget = _budget_from_text(t)
+    if not keys and not pref and new_budget <= 0:
+        return None
+    if keys:
+        agent.ctx.companion_keys, agent.ctx.companion = keys, keys[0]
+        agent.ctx.companion_explicit, agent.ctx.companion_said = True, said
+    if pref:
+        agent.ctx.companion_prefs = companion.merge_prefs(agent.ctx.companion_prefs, pref)
+    named = match_spots_in_text(t)
+    has_plan_word = bool(re.search(
+        r"规划|路线|行程|一日游|两日游|\d+\s*天|[一二两三四五六七八九十]{1,2}\s*[天日]|出发|去玩", t))
+    if named and (has_plan_word or agent._COMP_MODIFY_SPOT.search(t)):
+        return None
+    it = agent.ctx.itinerary
+    if it and it.days:
+        # 只改偏好没提人群时，沿用会话里已确认的显式人群（别让推断把用户明确说过的人群冲掉）
+        keep = keys or (agent.ctx.companion_keys if agent.ctx.companion_explicit else None)
+        new_it, line, _ = companion.revise(
+            it, agent.ctx.companion_prefs, explicit_keys=keep,
+            explicit_text=said or agent.ctx.companion_said, new_pref=pref,
+            budget=new_budget)
+        agent.ctx.itinerary = new_it
+        agent.ctx.bundle = report.ReportBundle(itinerary=new_it)
+        agent.ctx.companion = new_it.companion or agent.ctx.companion
+        agent.ctx.rev += 1
+        agent.history.append({"role": "user", "content": t})
+        out = line + "\n\n" + format_itinerary(new_it)
+        ask = _dining_ask_suffix(agent.ctx, new_it) if new_budget > 0 else ""
+        if ask:
+            out += "\n\n" + ask
+        agent.history.append({"role": "assistant", "content": out})
+        return out
+    # 还没有行程：记下了，规划时生效
+    if not (has_plan_word or re.search(r"游|玩|去", t)):
+        labs = "+".join(companion.PROFILES_MAP[k].label for k in agent.ctx.companion_keys) \
+            or agent.ctx.companion or "当前偏好"
+        extra = ("；偏好：" + "、".join(agent.ctx.companion_prefs.get("labels") or [])) \
+            if agent.ctx.companion_prefs.get("labels") else ""
+        if new_budget > 0:
+            extra += f"；预算 ¥{new_budget:g}/人"
+        return f"已记下：之后排行程按{labs}出行来安排{extra}。告诉我景点和天数就能排。"
+    return None
+
+
+def direct_edit(agent, text: str) -> str | None:
+    """加景点/撤景点句式明确时直接改，不绕模型。
+
+    模型处理"把白云山加到第二天"时倾向于调 plan_trip，把手里所有景点
+    重新规划一遍——用户只想动那一天，结果整条行程的分配都变了。
+    规则模式下更糟：这句话会掉进规划分支，变成"只排白云山一天"。
+
+    手里还没有行程时也要接住：交给模型的话，它会把工具返回的“现在还没有
+    行程”润色成“好的，我已经把白云山加到了第一天”，用户以为改成了。
+    """
+    t = text.strip()
+    # 库里叫“开元寺潮州”，用户只会说“开元寺”，整句匹配认不出来；
+    # 而“广州塔和沙面”这种一句话点两个的，得挡住交给模型逐个处理
+    clean = re.sub(
+        r"^[加]|第\s*[一二三四五六七八九十\d]+\s*天|把|帮我|请|一下|安排进去|顺便去|"
+        r"加到|加进|加上|添加|增补|再加|撤掉|去掉|删掉|移除|不去了|不去|"
+        r"别再?去|不要了|撤了|删了|和|跟|与", " ", t)
+    alt: list = []
+    for c in _split_spot_names(clean):
+        if len(c) < 2:
+            continue
+        hit, _ = match_spot(c)
+        if hit and all(h.id != hit.id for h in alt):
+            alt.append(hit)
+    spots = match_spots_in_text(t)
+    if len(spots) > 1 or len(alt) > 1:
+        return None
+    pick = spots or alt
+    if not pick:
+        return None
+    name = pick[0].name
+    removing = bool(re.search(r"撤掉|去掉|删掉|移除|不去了|不去|不再去|别去|不要了|撤了|删了", t))
+    adding = bool(re.search(r"加到|加进|加上|添加|增补|再加|顺便去|安排进去", t)) or t.startswith("加")
+    if not (removing or adding):     # 只提到景点、没说怎么动，不算改行程
+        return None
+    if not agent.ctx.itinerary or not agent.ctx.itinerary.days:
+        if removing:
+            return ("现在还没有排好的行程，没有可撤的地方。先把要去的景点和天数告诉我"
+                    "（比如：广州塔 沙面 2天），排出来之后再加加减减。")
+        return (f"现在还没有行程，暂时没地方安置“{name}”。先告诉我景点和天数"
+                f"（比如：广州塔 沙面 2天），排好之后我再把它加进去。")
+    day = 0
+    m = re.search(r"第\s*([一二三四五六七八九十\d]+)\s*天", t)
+    if m:
+        s = m.group(1)
+        day = (int(s) if s.isdigit()
+               else "一二三四五六七八九十".index(s) + 1 if s in "一二三四五六七八九十" else 0)
+    if removing:
+        return tool_remove_spot(agent.ctx, name, day)
+    return tool_add_spot(agent.ctx, name, day)
+
+
+def direct_city_plan(agent, text: str, *, plan_guard, origin_from_text) -> str | None:
+    """句子里只有“城市 + 天数”（可带同行/节奏/预算）、没点名具体景点时直接排行程。
+
+    这类问句不需要模型去猜工具：按目的地城市筛景点，带上同行画像与偏好，走
+    recommend / plan_route 的确定性流程一次出稿。只从目的地城市取点，绝不跨市凑数。
+    """
+    t = text.strip()
+    if not t or agent._DIRECT_STOP.search(t) or agent._CITY_PLAN_STOP.search(t):
+        return None
+    if match_spots_in_text(t):
+        return None
+    days = _days_from_text(t)
+    if not days or days < 1:
+        return None
+    city_names = sorted({c for c in CITY_CENTER if c in t}, key=lambda c: t.find(c))
+    if not city_names:
+        return None
+    origin, origin_point = origin_from_text(t)
+    if not origin:
+        m_org = re.search(r"[从由]\s*(" + "|".join(city_names) + r")\s*(?:出发|到|去|往)", t)
+        if m_org:
+            origin = m_org.group(1)
+            origin_point = None
+    dest = ""
+    m_dst = re.search(r"(?:去|到|往)\s*([\u4e00-\u9fa5]{2,4})", t)
+    if m_dst:
+        seg = m_dst.group(1)
+        dest = next((c for c in sorted(CITY_CENTER, key=len, reverse=True)
+                     if seg.startswith(c)), "")
+    if not dest:
+        others = [c for c in city_names if c != origin]
+        if len(others) == 1:
+            dest = others[0]
+        elif len(city_names) == 1 and (city_names[0] != origin or origin_point):
+            dest = city_names[0]
+    if not dest or dest not in CITY_CENTER:
+        return None
+    pool = spots_by_location(dest)
+    if not pool:
+        return None
+    keys, said = companion.detect_explicit(t)
+    pref = companion.parse_pref_changes(t)
+    info = companion.explicit_info(keys, said) if keys else {}
+    eff = companion.effective(info, pref) if (keys or pref) else None
+    safe = [s for s in pool if not (eff and companion.conflict(s, eff))] or list(pool)
+    if re.search(r"不想爬山|不爬山|别爬山|不要爬山|不想登山|不登山|不徒步|不想徒步", t):
+        safe = [s for s in safe if not re.search(
+            r"爬山|登山|上山|徒步|云海|日出|茶田|山|峰|天池",
+            s.name + " " + " ".join(s.tags) + " " + s.note)] or safe
+    order_idx = {s.id: i for i, s in enumerate(pool)}
+
+    def _rank(s) -> tuple:
+        sc = companion.pref_score(s, eff, bool((eff or {}).get("save_money"))) if eff else 0.0
+        return (-_text_pref_boost(s, t), -sc, order_idx.get(s.id, 999))
+
+    ordered = sorted(safe, key=_rank)
+    pace = _pace_from_text(t)
+    eff_pace = pace or ((eff or {}).get("default_pace") or "standard")
+    pace_min = {"relaxed": 330, "standard": 480, "compact": 600}.get(eff_pace, 480)
+    # 按天吃满时间预算，但每天至少留 60 分钟自由活动余量，别排到深夜。
+    # 从容节奏（relaxed）每天最多 2 个点，主动留白，不通过补点凑满。
+    daily_max = 2 if eff_pace == "relaxed" else DIRECT_MAX_SPOTS_PER_DAY
+    day_budget = max(60, pace_min - DIRECT_DAY_RESERVE_MINUTES)
+    minutes_budget = days * day_budget
+    max_spots = max(1, min(len(ordered), days * daily_max))
+    picked = _pick_city_spots(ordered, t, days=days, daily_max=daily_max,
+                              max_spots=max_spots, minutes_budget=minutes_budget,
+                              eff_pace=eff_pace)
+    if not picked:
+        picked = ordered[:1]
+    if not picked:
+        return None
+    d8 = re.search(r"(\d{4}-\d{2}-\d{2})", t)
+    start_date = d8.group(1) if d8 else ""
+
+    picked = _supplement_city_picks(
+        picked, ordered, days=days, daily_max=daily_max, eff_pace=eff_pace,
+        origin=origin, origin_point=origin_point, dest=dest, start_date=start_date,
+        info=info, pref=pref)
+    agent.history.append({"role": "user", "content": t})
+    out = plan_guard(agent.ctx, "、".join(s.name for s in picked), days,
+                      start_date, pace, _budget_from_text(t),
+                      origin=origin, text=t)
+    agent.history.append({"role": "assistant", "content": out})
+    return out
+
+
+def _supplement_city_picks(picked, ordered, *, days, daily_max, eff_pace, origin, origin_point,
+                           dest, start_date, info, pref):
+    """选完点后按真实空档补 1 个顺路点（从容节奏留白不补）。"""
+    preview_point = None
+    if origin in CITY_CENTER and origin_point and origin_point.get("city") == origin:
+        try:
+            preview_point = GeoPoint(f"{origin}出发地", origin,
+                                     float(origin_point["lat"]),
+                                     float(origin_point["lng"]))
+        except (KeyError, TypeError, ValueError):
+            preview_point = None
+
+    def _preview(spots: list):
+        """先按当前已选点排一版，用它的真实空档判断要不要补第 3 个点。"""
+        return plan_route(spots, days=days, start_date=start_date or None,
+                          pace=eff_pace, start_city=origin or dest,
+                          start_point=preview_point,
+                          companion=(info.get("primary", "") if info else ""),
+                          companion_info=info or None,
+                          companion_prefs=pref or None,
+                          enrich_transit=False)
+
+    # 选完点后白天仍有 >120 分钟空档：从 ordered 里按顺序补 1 个顺路点。
+    # ordered 已经过滤了 companion.conflict 和“不想爬山”等偏好；闭馆日跳过；
+    # 时长 + 30 分钟车程 <= 空档 + 60 才补；一天最多 daily_max 个。
+    # 从容节奏（relaxed）不走补点逻辑，空档就留成自由活动/歇脚。
+    picked_ids = {s.id for s in picked}
+    if eff_pace != "relaxed":
+        for _ in range(days):
+            if len(picked) >= days * daily_max:
+                break
+            it_prev = _preview(picked)
+            target = None
+            for d in it_prev.days:
+                if len(d.visits) >= daily_max:
+                    continue
+                gap = next((x for x in d.idles
+                            if x.minutes > DIRECT_GAP_SUPPLEMENT_MINUTES), None)
+                if gap:
+                    target = (d, gap)
+                    break
+            if not target:
+                break
+            day, gap = target
+            wd = None
+            if day.date:
+                try:
+                    wd = datetime.strptime(day.date, "%Y-%m-%d").weekday()
+                except ValueError:
+                    wd = None
+            day_spots = [v.spot for v in day.visits]
+            add_s = None
+            for s in ordered:
+                if s.id in picked_ids:
+                    continue
+                if wd is not None and wd in s.closed:
+                    continue
+                if getattr(s, "best_time", "") == "晚上":
+                    continue
+                # 补位讲究顺路：离当天已有点太远的郊野点不往里塞
+                if day_spots and min(haversine_km(s.lat, s.lng, x.lat, x.lng)
+                                     for x in day_spots) > 30:
+                    continue
+                dur = int(round(s.duration_h * 60))
+                if dur + 30 <= gap.minutes + 60:
+                    add_s = s
+                    break
+            if not add_s:
+                break
+            picked.append(add_s)
+            picked_ids.add(add_s.id)
+    return picked
+
+
+def _pick_city_spots(ordered, t, *, days, daily_max, max_spots, minutes_budget, eff_pace):
+    """按节奏与日预算从候选里依次取点；从容节奏跳过未明说的纯夜游。"""
+    picked: list = []
+    used = 0
+    for s in ordered:
+        if len(picked) >= max_spots:
+            break
+        # 从容节奏默认不排纯夜间项目（夜游船/灯光秀，避免排到 20:00 收工）；
+        # 用户明说夜景/夜游才保留并优先选中，对应“晚上想去江边看夜景→珠江夜游在内”。
+        night_only = ("夜游" in s.name
+                      or bool({"游船", "灯光秀"} & set(getattr(s, "tags", []) or [])))
+        if eff_pace == "relaxed" and night_only and _text_pref_boost(s, t) <= 0:
+            continue
+        dur = int(round(s.duration_h * 60))
+        add = dur + (30 if picked else 0)
+        if not picked and dur > minutes_budget + 60:
+            continue
+        if picked and used + add > minutes_budget:
+            continue
+        picked.append(s)
+        used += add
+        if used >= minutes_budget:
+            break
+    return picked
