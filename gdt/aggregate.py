@@ -241,12 +241,6 @@ def _docs_index() -> tuple[dict, int]:
     return _DOCS_CACHE["by_spot"], n
 
 
-def clear_cache() -> None:
-    _DOCS_CACHE["key"] = None
-    _DOCS_CACHE["by_spot"] = {}
-    _DOCS_CACHE["n"] = 0
-
-
 def _sentences(text: str):
     """按句号/问号/叹号/分号/换行切句，返回 (start, end, sentence)。"""
     for m in re.finditer(r"[^。！？!?\n；;]+[。！？!?；;]?", text):

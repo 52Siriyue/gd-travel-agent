@@ -111,11 +111,6 @@ def resolve_link(url: str) -> str | None:
     return None
 
 
-def extract_article(url: str) -> dict | None:
-    """抓取并抽取文章正文，返回 {title, text} 或 None。"""
-    return extract_article_detail(url)[0]
-
-
 def _decode_html(raw: bytes, ctype: str) -> str:
     """按页面自己声明的 charset 解码。
 
@@ -749,11 +744,6 @@ def get_index() -> BM25 | None:
         _INDEX = BM25(docs)
         _INDEX_MTIME = mtime
     return _INDEX
-
-
-def _spot_city(spot_name: str) -> str:
-    spot, _ = match_spot(spot_name)
-    return spot.city if spot else ""
 
 
 def _city_in(text: str) -> str:

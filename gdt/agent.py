@@ -24,7 +24,7 @@ from .geo import GeoPoint, clean_origin_address, geocode_city, haversine_km, res
 from .hotels import overnight_cities, suggest_hotels
 from .images import format_images, spot_images
 from .planner import (Itinerary, _fmt_duration, budget_check_line, budget_overview,
-                      food_budget_per_day, format_itinerary, format_options, origin_label,
+                      format_itinerary, format_options, origin_label,
                       plan_options, plan_route, refresh_budget_check, stay_hint, transport_line,
                       TICKET_PRICE_NOTE)
 from .rag_kb import build_kb, kb_answer
