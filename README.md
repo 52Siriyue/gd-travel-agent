@@ -7,7 +7,7 @@
 **📱 双端使用**：双击 `启动粤游通.bat`（或 `python main.py web`）——终端会显示**手机扫码二维码**和局域网地址；手机与电脑连同一 WiFi 即可使用，页面自动切换手机布局。工具栏“📱 手机访问”按钮随时显示二维码。若手机连不上：以管理员运行 `netsh advfirewall firewall add rule name=YuYouTong dir=in action=allow protocol=TCP localport=8000` 放行防火墙。
 
 ```
-广东21市104景点库（含区县字段，三水/从化/南雄等区县级全覆盖）
+广东21市150景点库（含区县字段，三水/从化/南雄等区县级全覆盖）
         │
 意图("三水一日游 漂流 爬山") ─→ 方案直达 plan_options：3套成型路线(时间轴/强度/门票) ─→ 采用方案X
         │                                                                        │
@@ -200,7 +200,7 @@ docker compose up -d --build
 
 **高德 key 选型**：不管部署在哪，车程实测都是**服务器后端**调高德 REST API → 一律选“**Web服务**”类型 key（个人认证免费，每日额度足够）。若以后前端换高德官方 JS SDK 地图，才需要另申请“Web端(JS API)”key+安全密钥——当前前端用无 key 瓦片，无需。若 key 配置了 IP 白名单，把云服务器公网 IP 加进去。
 
-## 能力边界（诚实说明）
+## 功能范围与边界
 
 - **路线规划**：TSP(最近邻+2-opt) + DP 均衡分天 + 时间轴（午餐/夜间项目压轴/跨城提示/23:00硬上限）。里程时间为估算，长途建议高铁。
 - **空档治理**：夜间项目要压轴，白天就容易被拉出一段没着落的时间（典型："沙面岛 11:33 结束 → 珠江夜游 18:30 上船"）。规划器现在会识别 2 小时以上的空档，按时序内联在行程里，并按**距离**推荐同城补位景点（30 公里内的才算顺路，避免给市区空档推从化的郊野公园）；午饭时刻正好落在空档里时，会并进那段说明而不是另起一行。行程卡、手机分享页、CLI 输出三处都带这个提示。
@@ -270,10 +270,13 @@ gd-travel-agent/
 │   ├── trains.py         # 12306车次/余票查询
 │   ├── weather.py        # open-meteo天气 + 节假日客流预警
 │   ├── images.py         # 景区图片（Bing图搜+缓存）
-│   ├── booking.py        # 订单草稿状态机 + 平台深链 + BookingProvider 扩展点
+│   ├── booking.py        # 订单草稿状态机 + 平台深链
 │   ├── browser_order.py  # Playwright自动化下单（止步确认页；mock可演练）
-│   ├── agent.py          # Agent 编排（19个工具，LLM function-calling / 规则路由双模式）
-│   └── report.py         # 行程书导出（Markdown + HTML，含门票比价/天气/住宿等板块）
+│   ├── report.py         # 行程书导出（Markdown + HTML，含门票比价/天气/住宿等板块）
+│   ├── agent.py          # 会话入口、系统提示与工具装配（LLM function-calling / 规则路由双模式）
+│   ├── agent_direct.py   # 起点解析与规则直通路由
+│   ├── agent_text.py     # 文本解析与链接修复
+│   └── agent_tools.py    # 工具实现与导出编排
 ├── scripts/kb_eval.py     # 知识库检索评测（36 题人工 gold，拆攻略类 25 主指标 + 票价 11 参考）
 ├── scripts/e2e_eval.py    # 端到端评测（检索 → LLM 生成 → 判答案值，分三类；只算攻略类 25 题）
 ├── scripts/live_price_eval.py # 实时门票价格链路评测（票价 11 题，单独报数）
