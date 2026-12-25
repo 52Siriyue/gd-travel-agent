@@ -2,17 +2,50 @@
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from . import booking, companion, report
 from .agent_text import _budget_from_text, _dining_ask_suffix, _match_or_hint
-from .agent_types import TripContext
 from .data_food import CITY_FOOD, city_food_line
 from .data_spots import CITY_CENTER, SPOTS, location_label, match_spot, recommend, spots_by_location
 from .planner import (Itinerary, _fmt_duration, budget_overview, format_itinerary, format_options,
                       origin_label, plan_options, stay_hint, ticket_estimate_text, transport_line)
 from .search import format_food, search_food_online, search_guides_online
 from .summarizer import summarize_food, summarize_guides
+
+
+@dataclass
+class TripContext:
+    """一次会话内的共享状态。"""
+    itinerary: Itinerary | None = None
+    bundle: report.ReportBundle | None = None
+    # 最近一次导出的产物路径 (md, html[, pdf])：Web 端拿它把 md/html 先给用户，
+    last_export: tuple | None = None
+    # True（Web 会话）：聊天里导出只出 md/html，PDF 交后台任务，前端长连接推回
+    defer_pdf: bool = False
+    last_reply_food: dict[str, str] = field(default_factory=dict)
+    last_order_id: str | None = None
+    options: list = field(default_factory=list)   # 方案直达: [(letter, desc, Itinerary)]
+    # 行程版本号：每被工具改一次就 +1。Web 端靠它判断"要不要把右侧重画一遍"，
+    rev: int = 0
+    # 出发起点：规划前会问一句（见 _ask_origin），用户回答后记在这里，之后重排/再规划沿用。
+    origin_city: str = ""
+    origin_local: bool = False        # 用户明说"就在当地/不用管"：起点按首站城市算，行程书要标明
+    # 起点地标坐标（WGS84）：如华南农业大学出发，用于首日首段真实距离/车程
+    origin_point: dict | None = None
+    pending_plan: dict | None = None  # 等用户回答出发地的规划请求（spots/days/date/pace/budget）
+    # 出行人群画像：用户明确说过的（显式，优先级最高）和偏好微调；没说时由行程景点隐式推断
+    companion: str = ""
+    companion_keys: list[str] = field(default_factory=list)   # 显式人群（可复合）
+    companion_explicit: bool = False
+    companion_said: str = ""
+    companion_prefs: dict = field(default_factory=dict)       # 偏好微调（避开/多安排/省预算）
+    # 餐饮预算追问状态：同一会话只询问一次，用户回复金额或明确不含后关闭
+    dining_asked: bool = False       # 已经问过餐饮预算（只问一次）
+    dining_decided: bool = False     # 用户已给餐饮金额或明确不含餐饮
+    dining_prompt_open: bool = False # 上一轮刚补过询问句，等这一句回应（回别的句子即关闭）
 
 
 _PRICE_Q_RE = re.compile(r"门票|票价|船票|多少钱|价格|收费|要票|学生票|学生证|"
@@ -27,7 +60,6 @@ def tool_live_price(ctx: TripContext, spot: str, ask: str = "") -> str:
     if not m:
         return f"❌ 未找到景点“{name}”，相近：{'、'.join(a.name for a in alts) or '无'}"
     # 实时参考价 + 四平台直达链接统一走 booking.compare_data（30 分钟 fresh 缓存，
-    # 30 分钟~24 小时 stale 兜底），与行程书比价板块共用一份，别两处各维护一套。
     data = booking.compare_data(m.name, ask)
     price, src = data["price"], data["source"]
     links = data["links"]
@@ -56,14 +88,19 @@ def tool_live_price(ctx: TripContext, spot: str, ask: str = "") -> str:
     return f"💰 {m.name} 实时参考价 ¥{price:g}/人（联网查询 {when}，来源：{src}）。" + tail
 
 
+def _apply_companion_arg(ctx: TripContext, companion_arg: str, said: str = "") -> list[str]:
+    ks = companion.normalize_keys(companion_arg)
+    if ks:
+        ctx.companion_keys, ctx.companion = ks, ks[0]
+        ctx.companion_explicit = True
+        ctx.companion_said = said or "、".join(companion.PROFILES_MAP[k].label for k in ks)
+    return ks
+
+
 def tool_plan_options(ctx: TripContext, location: str, tags: str = "",
                       days: int = 1, date: str = "", budget: float = 0.0,
                       companion_arg: str = "") -> str:
-    """意图 → 3个成型方案。tags 支持顿号/逗号/空格分隔。
-
-    人群画像：用户明确说过的人群优先；否则从玩法标签隐式推断（如“漂流/爬山”→同学朋友），
-    据此过滤踩雷景点、按契合分排候选，不反问用户。
-    """
+    """意图 → 3个成型方案。tags 支持顿号/逗号/空格分隔。"""
     dm = re.search(r"(\d{4}-\d{2}-\d{2})", date or "")
     start_date = dm.group(1) if dm else None
     tag_list = [t for t in re.split(r"[，,、/ ]+", (tags or "").strip()) if t]
@@ -74,10 +111,7 @@ def tool_plan_options(ctx: TripContext, location: str, tags: str = "",
         near = [c for c in CITY_CENTER if c in loc]
         if near:
             loc = near[0]
-    ks = companion.normalize_keys(companion_arg)
-    if ks:
-        ctx.companion_keys, ctx.companion = ks, ks[0]
-        ctx.companion_explicit, ctx.companion_said = True, "、".join(companion.PROFILES_MAP[k].label for k in ks)
+    _apply_companion_arg(ctx, companion_arg)
     if ctx.companion_explicit and ctx.companion_keys:
         info = companion.explicit_info(ctx.companion_keys, ctx.companion_said)
     else:
@@ -155,13 +189,35 @@ def _sync_ctx_companion(ctx: TripContext, it: Itinerary) -> None:
         ctx.companion_keys, ctx.companion_explicit, ctx.companion_said = [], False, ""
 
 
+def _companion_saved_reply(ctx: TripContext, budget: float) -> str:
+    labs = "+".join(companion.PROFILES_MAP[k].label for k in ctx.companion_keys) or ctx.companion or "当前偏好"
+    labels = ctx.companion_prefs.get("labels") or []
+    extra = ("；偏好：" + "、".join(labels)) if labels else ""
+    if budget > 0:
+        extra += f"；预算 ¥{budget:g}/人"
+    return f"已记下：之后排行程按{labs}出行来安排{extra}。告诉我景点和天数就能排。"
+
+
+def _apply_companion_revision(ctx: TripContext, it: Itinerary, *, keep, explicit_text: str,
+                              pref: dict, budget: float) -> tuple[Itinerary, str]:
+    new_it, line, _ = companion.revise(
+        it, ctx.companion_prefs, explicit_keys=keep, explicit_text=explicit_text,
+        new_pref=pref, budget=budget)
+    ctx.itinerary = new_it
+    ctx.bundle = report.ReportBundle(itinerary=new_it)
+    ctx.companion = new_it.companion or ctx.companion
+    ctx.rev += 1
+    reply = line + "\n\n" + format_itinerary(new_it)
+    ask = _dining_ask_suffix(ctx, new_it) if budget > 0 else ""
+    if ask:
+        reply += "\n\n" + ask
+    return new_it, reply
+
+
 def tool_set_companion(ctx: TripContext, companion_arg: str = "", prefer: str = "",
                        avoid: str = "", save_money: bool = False, text: str = "",
                        budget: float = 0.0) -> str:
-    """后续对话改人群 / 改偏好 / 改预算：以最新明确说法为准，立刻重排当前行程并说清改了什么。
-
-    还没行程时只记下，等规划时生效。
-    """
+    """后续对话改人群 / 改偏好 / 改预算：以最新明确说法为准，立刻重排当前行程并说清改了什么。"""
     keys, said = companion.detect_explicit(text or "")
     ks = companion.normalize_keys(companion_arg)
     if ks:
@@ -179,32 +235,15 @@ def tool_set_companion(ctx: TripContext, companion_arg: str = "", prefer: str = 
         ctx.companion_prefs = companion.merge_prefs(ctx.companion_prefs, pref)
     it = ctx.itinerary
     if not (it and it.days):
-        labs = "+".join(companion.PROFILES_MAP[k].label for k in ctx.companion_keys) or ctx.companion or "当前偏好"
-        extra = ("；偏好：" + "、".join(ctx.companion_prefs.get("labels") or [])) if ctx.companion_prefs.get("labels") else ""
-        extra += (f"；预算 ¥{budget:g}/人" if budget > 0 else "")
-        return f"已记下：之后排行程按{labs}出行来安排{extra}。告诉我景点和天数就能排。"
+        return _companion_saved_reply(ctx, budget)
     keep = keys or (ctx.companion_keys if ctx.companion_explicit else None)
-    new_it, line, _ = companion.revise(it, ctx.companion_prefs,
-                                       explicit_keys=keep,
-                                       explicit_text=said or ctx.companion_said, new_pref=pref,
-                                       budget=budget)
-    ctx.itinerary = new_it
-    ctx.bundle = report.ReportBundle(itinerary=new_it)
-    ctx.companion = new_it.companion or ctx.companion
-    ctx.rev += 1
-    reply = line + "\n\n" + format_itinerary(new_it)
-    ask = _dining_ask_suffix(ctx, new_it) if budget > 0 else ""
-    if ask:
-        reply += "\n\n" + ask
+    _, reply = _apply_companion_revision(
+        ctx, it, keep=keep, explicit_text=said or ctx.companion_said, pref=pref, budget=budget)
     return reply
 
 
 def tool_add_spot(ctx: TripContext, spot: str = "", day: int = 0) -> str:
-    """把景点加进当前行程的某一天；day 为空时挑景点最少的那天。
-
-    和 UI 上的“一键加进行程”走同一个 planner.insert_spot，只重排目标那天，
-    这样对话改和点按钮改的结果不会对不上。
-    """
+    """把景点加进当前行程的某一天；day 为空时挑景点最少的那天。"""
     from .planner import insert_spot
 
     it = ctx.itinerary
@@ -340,12 +379,7 @@ def tool_confirm_order(ctx: TripContext, order_id: str = "") -> str:
 
 def _chat_report_text(it: Itinerary, bundle: report.ReportBundle, exported: tuple,
                       pdf_pending: bool = False) -> str:
-    """对话里直接读的文本版行程书（总览 + 逐日 + 比价 + 订票清单 + 提示 + 文件）。
-
-    Web 端 md() 只认 **加粗** / # 标题 / - 列表，裸链接由 linkify 变成可点，
-    所以不用 Markdown 表格语法，明细用 “- 时间 景点｜门票｜说明” 一行一条。
-    文本里只写导出文件名（直开按钮由 /api/export 的 files 字段给）。
-    """
+    """对话里直接读的文本版行程书（总览 + 逐日 + 比价 + 订票清单 + 提示 + 文件）。"""
     from pathlib import Path
 
     lines: list[str] = ["# 🌏 广东行程规划书"]
@@ -489,3 +523,164 @@ TOOL_SPECS = [
            "avoid": {"type": "string"}, "save_money": {"type": "boolean"},
            "budget": {"type": "number"}, "text": {"type": "string"}}, []),
 ]
+
+
+def _parallel_map(fn, items, *, max_workers: int = 4) -> list:
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(items) or 1)) as ex:
+        return list(ex.map(fn, items))
+
+
+def _weather_blocks(it, bundle, weather_fn) -> list[tuple[str, str]]:
+    if bundle.weather_blocks or not it.start_date:
+        return []
+
+    def one(d):
+        try:
+            return (f"第{d.index}天 · {d.cities[0]} · {d.date}",
+                    weather_fn(d.cities[0], d.date))
+        except Exception:
+            return None
+
+    # 逐日天气彼此独立，串行一条就是一次往返
+    return [x for x in _parallel_map(one, it.days[:5]) if x]
+
+
+def _train_blocks(it, bundle, train_fn) -> list[str]:
+    if bundle.train_blocks:
+        return []
+    seq = list(dict.fromkeys(c for d in it.days for c in d.cities))
+    legs: list[tuple[str, str, str | None]] = []
+    for a, b in zip(seq, seq[1:]):
+        if len(legs) >= 3:      # 四城三天以内够用；再多行程书里也读不下去
+            break
+        date = next((d.date for d in it.days if b in d.cities and d.date), "")
+        legs.append((a, b, date or None))
+    if not legs:
+        return []
+
+    def one(leg: tuple[str, str, str | None]) -> str:
+        a, b, date = leg
+        try:
+            return train_fn(a, b, date)
+        except Exception as e:
+            return f"{a} → {b} 查询失败：{e}"
+
+    # 多段城际查询互不依赖，并发执行。
+    # 最多三路：12306 按出口 IP 限流，再多就是自己撞风控。
+    return _parallel_map(one, legs, max_workers=3)
+
+
+def _image_blocks(it, bundle, image_fn) -> list[tuple[str, str]]:
+    if bundle.image_blocks:
+        return []
+    spots = list({s.id: s for s in it.spot_list()}.values())
+
+    def _thumb(s) -> tuple[str, str] | None:
+        try:
+            imgs = image_fn(s, 1)
+            return (s.name, imgs[0]["thumb"]) if imgs else None
+        except Exception:
+            return None
+
+    # 每个景点一次图搜（冷启动 1 秒级），8 个景点串着抓要等到怀疑没反应
+    return [x for x in _parallel_map(_thumb, spots) if x]
+
+
+def _hotel_scope(it) -> str:
+    """住宿缓存键里的"日期 + 偏好"：同一座城市换日期、换节奏就该重算。"""
+    ds = [d.date for d in it.days if d.date]
+    bits: list[str] = []
+    if ds:
+        bits.append(f"{ds[0]}~{ds[-1]}" if len(ds) > 1 else ds[0])
+    if it.pace and it.pace != "standard":
+        bits.append(f"节奏:{it.pace}")
+    if it.budget:
+        bits.append(f"预算:{int(it.budget)}")
+    return " ".join(bits)
+
+
+def _hotel_blocks(it, bundle, hotel_fn, overnight_fn) -> list[tuple[str, str]]:
+    if bundle.hotel_blocks:
+        return []
+    scope = _hotel_scope(it)
+    cities = overnight_fn(it)[:2]
+
+    def one(c: str):
+        try:
+            return (c, hotel_fn(c, scope=scope))
+        except Exception:
+            return None
+
+    # 两城过夜的搜索与总结互不依赖，并发查询。
+    if len(cities) > 1:
+        return [x for x in _parallel_map(one, cities, max_workers=len(cities)) if x]
+    return [x for x in (one(c) for c in cities) if x]
+
+
+def _compare_blocks(it, bundle, compare_fn) -> list[dict]:
+    """门票比价板块：只列收费景点（ticket>0），去重，保留行程里的出现顺序。"""
+    if bundle.compare_blocks:
+        return []
+    spots = list({s.id: s for s in it.spot_list()}.values())
+    paid = [s for s in spots if s.ticket > 0]
+    if not paid:
+        return []
+
+    def one(s):
+        try:
+            return compare_fn(s.name)
+        except Exception:
+            return None
+
+    # 每个景点一次实时查价 + 直达解析（单次 2~3 秒），景点间并发；
+    # 同一景点 30 分钟内走 compare_data 缓存，重复导出/先问过价都不再联网。
+    return [x for x in _parallel_map(one, paid) if x]
+
+
+def tool_export_report(ctx: TripContext, with_pdf: bool = True, *, weather_fn=None,
+                      train_fn=None, image_fn=None, hotel_fn=None, overnight_fn=None,
+                      compare_fn=None, chat_fn=None, adopt_fn=None) -> str:
+    """导出行程书。with_pdf=False 只出 md/html，PDF 交给调用方后台补。"""
+    if not ctx.itinerary:
+        if ctx.options:   # 有方案未采用 → 自动采用第一个
+            adopt_fn(ctx, ctx.options[0][0])
+        else:
+            return "还没有行程。先发给我一些景点（或说“三水区一日游 漂流爬山”拿现成方案）"
+    it = ctx.itinerary
+    bundle = ctx.bundle
+    if bundle is None:
+        # 记回会话里：导一次已经抓过天气/高铁/配图/住宿，再导一次不该重抓。
+        # 行程一改（规划/加景点/撤景点/重排）都会换新的 bundle，不会用旧块。
+        bundle = ctx.bundle = report.ReportBundle(itinerary=it)
+
+    jobs = (
+        lambda: _weather_blocks(it, bundle, weather_fn),
+        lambda: _train_blocks(it, bundle, train_fn),
+        lambda: _image_blocks(it, bundle, image_fn),
+        lambda: _hotel_blocks(it, bundle, hotel_fn, overnight_fn),
+        lambda: _compare_blocks(it, bundle, compare_fn),
+    )
+    # 天气、高铁、配图、住宿、比价互不依赖，并发执行。
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        futs = [ex.submit(f) for f in jobs]
+        weather_b, train_b, image_b, hotel_b, compare_b = (f.result() for f in futs)
+    bundle.weather_blocks = bundle.weather_blocks or weather_b
+    bundle.train_blocks = bundle.train_blocks or train_b
+    bundle.image_blocks = bundle.image_blocks or image_b
+    bundle.hotel_blocks = bundle.hotel_blocks or hotel_b
+    bundle.compare_blocks = bundle.compare_blocks or compare_b
+
+    drafts = booking.list_orders()
+    if drafts:
+        bundle.order_lines = [
+            f"{d.order_id} {d.spot_name} ×{d.count} {d.date} ¥{d.total_est:g}（{d.status_cn()}）"
+            for d in drafts
+        ]
+    result = report.export_report(bundle, with_pdf=with_pdf)
+    md, htmlp = result[0], result[1]
+    pdfp = result[2] if len(result) > 2 else None
+    ctx.last_export = (md, htmlp) if pdfp is None else (md, htmlp, pdfp)
+    # 对话里直接给可读的文本版行程书，不只给本机文件路径；
+    # HTML/PDF/MD 的直开按钮由调用方（/api/export 的 files 字段）按导出文件给。
+    return chat_fn(it, bundle, ctx.last_export,
+                             pdf_pending=(not with_pdf and pdfp is None))

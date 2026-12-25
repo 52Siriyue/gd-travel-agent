@@ -44,13 +44,7 @@ def _edit_distance(a: str, b: str, cap: int = 4) -> int:
 
 
 def fix_urls_in_answer(text: str, tool_texts: list[str] | tuple[str, ...] | str) -> str:
-    """把模型复述时改错的链接修回本轮工具原文。
-
-    只修“同域名且编辑距离 ≤3（原始 / URL 解码后 / 编码大小写归一后）”的链接：
-    - 与工具原文完全一致的链接不动；
-    - 同域名近似但被模型改了一两个字符（如“珠江夜游”写成“班江夜游”）的修回最相近原文；
-    - 找不到同域名近似链接（例如模型自己补充的来源页）保持原样，宁可少修不乱改。
-    """
+    """把模型复述时改错的链接修回本轮工具原文。"""
     if not text:
         return text
     if isinstance(tool_texts, str):
@@ -132,11 +126,7 @@ _CN_NUM = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5,
 
 
 def _days_from_text(t: str) -> int | None:
-    """从一句话里读出玩几天。
-
-    用户说“广州塔 沙面 两天”时，原来只认阿拉伯数字，`两天` 读不到，于是排成
-    “已为 2 个景点规划 1 天行程”，两天变一天。中文数字同样常见，得一起认。
-    """
+    """从一句话里读出玩几天。"""
     m = re.search(r"(\d+)\s*[天日]", t)
     if m:
         return int(m.group(1))
@@ -217,15 +207,7 @@ def _small_count(s: str) -> int:
 
 
 def _budget_from_text(t: str) -> float:
-    """从一句话里读出「人均预算」（元）；没写数字返回 0。
-
-    口径（行程里的 budget 字段统一是人均预算）：
-    - 明说“人均 / 每人” → 金额直接当人均，如“人均300”=300；
-    - 明说“总预算”或“N 个人预算 X”且有明确人数 → 按人数折算成人均，
-      如“两个人预算800”=800/2=400；
-    - 只给金额没给人数（“预算400”“控制在400”“400以内”）→ 拿不准就按人均处理。
-    - “别太贵 / 省点 / 预算别太高”这类没有金额的说法只走省预算偏好，这里返回 0。
-    """
+    """从一句话里读出「人均预算」（元）；没写数字返回 0。"""
     s = str(t or "").replace(",", "").replace("，", "")
     if not s:
         return 0.0
@@ -283,12 +265,7 @@ def _people_from_text(text: str) -> int:
 
 
 def _parse_dining_budget(text: str, days: int = 1, people_hint: int = 1):
-    """解析用户回复里的餐饮预算，返回 (per_day, total_per_person, people, is_total) 或 None。
-
-    口径：默认“餐饮 100”= 人均每天 ¥100（全程合计 = 100 × 天数）；
-    带“总共/一共/总计”时按 总金额 / 人数 / 天数 折算成人均每天。
-    没有餐饮关键词或读不出金额时返回 None，绝不把“预算 400”误当餐饮回答。
-    """
+    """解析用户回复里的餐饮预算，返回 (per_day, total_per_person, people, is_total) 或 None。"""
     s = str(text or "").replace(",", "").replace("，", "")
     if not s or not re.search(_DINING_KW, s):
         return None
@@ -320,11 +297,7 @@ def _parse_dining_budget(text: str, days: int = 1, people_hint: int = 1):
 
 
 def _dining_ask_suffix(ctx: TripContext, it: Itinerary | None) -> str:
-    """首次给出数字预算且用户还没回答过餐饮预算时，在回复末尾补一句询问。
-
-    同一会话只问一次；设 dining_prompt_open=True，下一句若答非所问就关闭，
-    不再重复追问。无预算（budget<=0）不问，也不打扰普通行程。
-    """
+    """首次给出数字预算且用户还没回答过餐饮预算时，在回复末尾补一句询问。"""
     if not it or not it.days or it.budget <= 0:
         return ""
     if ctx.dining_asked or ctx.dining_decided or ctx.dining_prompt_open:
@@ -335,10 +308,7 @@ def _dining_ask_suffix(ctx: TripContext, it: Itinerary | None) -> str:
 
 
 def _match_or_hint(name: str, fallback: str = "") -> tuple[object | None, str]:
-    """按名字认景点；认不出就返回一句带相近项的话，调用方直接拿去回复。
-
-    加景点和撤景点都要这一步，提示文案也只该有一份。
-    """
+    """按名字认景点；认不出就返回一句带相近项的话，调用方直接拿去回复。"""
     hit, alts = match_spot(name)
     if hit:
         return hit, ""

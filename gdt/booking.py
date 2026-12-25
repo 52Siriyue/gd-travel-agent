@@ -604,7 +604,7 @@ def list_orders() -> list[OrderDraft]:
     return sorted((o for o in orders if o), key=lambda o: o.created_at, reverse=True)
 
 
-COMPARE_PLATFORMS = _COMPARE_PLATFORMS = (
+COMPARE_PLATFORMS = (
     ("meituan", "美团"),
     ("ctrip", "携程"),
     ("douyin", "抖音"),
@@ -729,10 +729,3 @@ def format_order(draft: OrderDraft) -> str:
     return "\n".join(lines)
 
 
-# ------------------------------------------------- 预留的自动化下单扩展点
-class BookingProvider:
-    """自动化下单提供方接口（未来接入美团开放平台 API / 浏览器自动化时实现）。"""
-
-    def place_order(self, draft: OrderDraft, payer_token: str) -> dict:
-        raise NotImplementedError(
-            "全自动下单需要平台商业授权 API；当前版本走到“移交支付”为止。")

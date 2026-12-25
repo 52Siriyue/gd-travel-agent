@@ -4,26 +4,18 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from . import companion, report
-from .agent_text import (_budget_from_text, _days_from_text, _dining_ask_suffix, _pace_from_text,
+from . import companion
+from .agent_text import (_budget_from_text, _days_from_text, _pace_from_text,
                          _split_spot_names, _text_pref_boost)
-from .agent_tools import tool_add_spot, tool_remove_spot
+from .agent_tools import (_apply_companion_revision, _companion_saved_reply,
+                          tool_add_spot, tool_remove_spot)
 from .data_spots import CITY_CENTER, SPOTS, match_spot, match_spots_in_text, spots_by_location
 from .geo import GeoPoint, clean_origin_address, haversine_km
-from .planner import format_itinerary, plan_route
-
-
-def _split_spot_names(spots: str) -> list[str]:
-    return [x for x in re.split(r"[，,、;；/ \n]+", spots.strip()) if x]
+from .planner import plan_route
 
 
 def _origin_city(text: str) -> str:
-    """从"从广州出发""潮州出发"里取出发城市；没提就返回空串。
-
-    用户点名景点时，出发地往往不写在景点列表里——"从广州出发去潮州玩三天"
-    这句话里只有潮州的景点，排出来第 1 天就从潮州起手，等于人在广州却被排到
-    400 公里外吃早饭。认得出来就按他说的城市出发。
-    """
+    """从"从广州出发""潮州出发"里取出发城市；没提就返回空串。"""
     for c in CITY_CENTER:
         if re.search(rf"[从由]\s*{c}\s*(出发|开始|启程|动身)", text) or re.search(rf"{c}\s*出发", text):
             return c
@@ -34,7 +26,6 @@ _ORIGIN_SKIP_RE = re.compile(
     r"就在.{0,6}(当地|本地)|当地出发|本地出发|就在当地|就在本地|不用管|不用问|无所谓|随便|跳过")
 
 # 离线地标小表：高校/机场/车站/校区/大学城，覆盖广东 21 市高频起点。
-# 只用于“地名→城市”，不联网；匹配时长词优先（如“中山大学珠海校区”先于“中山大学”）。
 _ORIGIN_LANDMARKS: dict[str, str] = {
     # 高校及简称
     "中山大学珠海校区": "珠海", "中山大学珠海": "珠海", "中大珠海": "珠海",
@@ -165,11 +156,7 @@ def _outside_origin_hint(text: str) -> bool:
 
 
 def _origin_pick(text: str, *, geocode_city=None) -> tuple[str, bool]:
-    """解析用户对“从哪个城市出发”的回答：返回 (城市, 是否明确就在当地)。
-
-    优先级：原有城市出发 → 景点 → 区县 → 离线地标（高校/机场/车站）→
-    高德地理编码兜底；原有“广州出发/从佛山出发/城市名”行为不变。
-    """
+    """解析用户对“从哪个城市出发”的回答：返回 (城市, 是否明确就在当地)。"""
     t = (text or "").strip()
     if _ORIGIN_SKIP_RE.search(t) or re.fullmatch(r"(不用|不用了|算了|跳过|不了)[。.!！~]*", t):
         return "", True
@@ -222,11 +209,7 @@ def _origin_point_for_text(text: str, city: str, *, resolve_origin_point=None) -
 
 
 def _origin_from_text(text: str, *, geocode_city=None, resolve_origin_point=None) -> tuple[str, dict | None]:
-    """从一句话里同时取出发城市和起点坐标。
-
-    先认“从广州出发/广州出发”等原有城市写法（纯城市不取坐标，走市中心）；
-    再认“华南农业大学出发/天河客运站出发”这类地标/区县写法，能拿到坐标就带上。
-    """
+    """从一句话里同时取出发城市和起点坐标。"""
     t = (text or "").strip()
     org = _origin_city(t)
     if org:
@@ -252,11 +235,7 @@ def _origin_from_text(text: str, *, geocode_city=None, resolve_origin_point=None
 
 
 def _ask_origin(ctx: TripContext, req: dict) -> str:
-    """规划前的起点闸门：没给出发城市就先问一句，绝不静默假定起点。
-
-    给 2~3 个快捷选项（Web 端把【点选】行渲染成可点胶囊），也允许回“就在当地/不用管”，
-    那就在行程总览里标明起点按首站城市算。
-    """
+    """规划前的起点闸门：没给出发城市就先问一句，绝不静默假定起点。"""
     ctx.pending_plan = dict(req)
     first_city = ""
     for n in _split_spot_names(req.get("spots", "")):
@@ -304,14 +283,7 @@ DIRECT_GAP_SUPPLEMENT_MINUTES = 120
 
 
 def direct_companion(agent, text: str) -> str | None:
-    """改人群 / 改偏好直通：规则与 LLM 模式都先过这里。
-
-    - "其实有人带娃 / 改成情侣游 / 这次带爸妈 / 不跟朋友了，带小孩" → 显式改人群，覆盖旧画像；
-    - "不想去主题乐园 / 多安排夜景 / 老人腿脚不好别爬台阶 / 预算再省点 / 不想去长隆欢乐世界" → 改偏好；
-    - 有当前行程：立刻重排并回一句"已按XX出行重排：去掉…换成…"；
-    - 还没有行程：把人群/偏好记进 ctx，等规划时生效；
-    - 句子里要点名景点去规划/加减景点：交给 _direct_plan / _direct_edit（它们会带上刚记下的人群）。
-    """
+    """改人群 / 改偏好直通：规则与 LLM 模式都先过这里。"""
     t = text.strip()
     if agent._COMP_SKIP.search(t):
         return None
@@ -334,43 +306,20 @@ def direct_companion(agent, text: str) -> str | None:
     if it and it.days:
         # 只改偏好没提人群时，沿用会话里已确认的显式人群（别让推断把用户明确说过的人群冲掉）
         keep = keys or (agent.ctx.companion_keys if agent.ctx.companion_explicit else None)
-        new_it, line, _ = companion.revise(
-            it, agent.ctx.companion_prefs, explicit_keys=keep,
-            explicit_text=said or agent.ctx.companion_said, new_pref=pref,
-            budget=new_budget)
-        agent.ctx.itinerary = new_it
-        agent.ctx.bundle = report.ReportBundle(itinerary=new_it)
-        agent.ctx.companion = new_it.companion or agent.ctx.companion
-        agent.ctx.rev += 1
+        new_it, out = _apply_companion_revision(
+            agent.ctx, it, keep=keep, explicit_text=said or agent.ctx.companion_said,
+            pref=pref, budget=new_budget)
         agent.history.append({"role": "user", "content": t})
-        out = line + "\n\n" + format_itinerary(new_it)
-        ask = _dining_ask_suffix(agent.ctx, new_it) if new_budget > 0 else ""
-        if ask:
-            out += "\n\n" + ask
         agent.history.append({"role": "assistant", "content": out})
         return out
     # 还没有行程：记下了，规划时生效
-    if not (has_plan_word or re.search(r"游|玩|去", t)):
-        labs = "+".join(companion.PROFILES_MAP[k].label for k in agent.ctx.companion_keys) \
-            or agent.ctx.companion or "当前偏好"
-        extra = ("；偏好：" + "、".join(agent.ctx.companion_prefs.get("labels") or [])) \
-            if agent.ctx.companion_prefs.get("labels") else ""
-        if new_budget > 0:
-            extra += f"；预算 ¥{new_budget:g}/人"
-        return f"已记下：之后排行程按{labs}出行来安排{extra}。告诉我景点和天数就能排。"
-    return None
+    if has_plan_word or re.search(r"游|玩|去", t):
+        return None
+    return _companion_saved_reply(agent.ctx, new_budget)
 
 
 def direct_edit(agent, text: str) -> str | None:
-    """加景点/撤景点句式明确时直接改，不绕模型。
-
-    模型处理"把白云山加到第二天"时倾向于调 plan_trip，把手里所有景点
-    重新规划一遍——用户只想动那一天，结果整条行程的分配都变了。
-    规则模式下更糟：这句话会掉进规划分支，变成"只排白云山一天"。
-
-    手里还没有行程时也要接住：交给模型的话，它会把工具返回的“现在还没有
-    行程”润色成“好的，我已经把白云山加到了第一天”，用户以为改成了。
-    """
+    """加景点/撤景点句式明确时直接改，不绕模型。"""
     t = text.strip()
     # 库里叫“开元寺潮州”，用户只会说“开元寺”，整句匹配认不出来；
     # 而“广州塔和沙面”这种一句话点两个的，得挡住交给模型逐个处理
@@ -414,11 +363,7 @@ def direct_edit(agent, text: str) -> str | None:
 
 
 def direct_city_plan(agent, text: str, *, plan_guard, origin_from_text) -> str | None:
-    """句子里只有“城市 + 天数”（可带同行/节奏/预算）、没点名具体景点时直接排行程。
-
-    这类问句不需要模型去猜工具：按目的地城市筛景点，带上同行画像与偏好，走
-    recommend / plan_route 的确定性流程一次出稿。只从目的地城市取点，绝不跨市凑数。
-    """
+    """句子里只有“城市 + 天数”（可带同行/节奏/预算）、没点名具体景点时直接排行程。"""
     t = text.strip()
     if not t or agent._DIRECT_STOP.search(t) or agent._CITY_PLAN_STOP.search(t):
         return None
@@ -523,9 +468,6 @@ def _supplement_city_picks(picked, ordered, *, days, daily_max, eff_pace, origin
                           enrich_transit=False)
 
     # 选完点后白天仍有 >120 分钟空档：从 ordered 里按顺序补 1 个顺路点。
-    # ordered 已经过滤了 companion.conflict 和“不想爬山”等偏好；闭馆日跳过；
-    # 时长 + 30 分钟车程 <= 空档 + 60 才补；一天最多 daily_max 个。
-    # 从容节奏（relaxed）不走补点逻辑，空档就留成自由活动/歇脚。
     picked_ids = {s.id for s in picked}
     if eff_pace != "relaxed":
         for _ in range(days):
@@ -582,7 +524,6 @@ def _pick_city_spots(ordered, t, *, days, daily_max, max_spots, minutes_budget, 
         if len(picked) >= max_spots:
             break
         # 从容节奏默认不排纯夜间项目（夜游船/灯光秀，避免排到 20:00 收工）；
-        # 用户明说夜景/夜游才保留并优先选中，对应“晚上想去江边看夜景→珠江夜游在内”。
         night_only = ("夜游" in s.name
                       or bool({"游船", "灯光秀"} & set(getattr(s, "tags", []) or [])))
         if eff_pace == "relaxed" and night_only and _text_pref_boost(s, t) <= 0:

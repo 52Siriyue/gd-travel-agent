@@ -13,43 +13,101 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from urllib.parse import unquote, urlsplit
 
-from . import booking, companion, report
-from .data_food import CITY_FOOD, city_food_line
-from .data_spots import CITY_CENTER, SPOTS, match_spot, match_spots_in_text, recommend, spots_by_location, location_label
-from .geo import GeoPoint, clean_origin_address, geocode_city, haversine_km, resolve_origin_point
+from datetime import datetime
+
+from . import agent_direct, agent_tools, booking, companion, report
+from .data_food import CITY_FOOD
+from .data_spots import CITY_CENTER, match_spot, match_spots_in_text
+from .geo import GeoPoint, geocode_city, resolve_origin_point
 from .hotels import overnight_cities, suggest_hotels
 from .images import format_images, spot_images
-from .planner import (Itinerary, _fmt_duration, budget_check_line, budget_overview,
-                      format_itinerary, format_options, origin_label,
-                      plan_options, plan_route, refresh_budget_check, stay_hint,
-                      ticket_estimate_text, transport_line, TICKET_PRICE_NOTE)
+from .planner import (Itinerary, budget_check_line, format_itinerary,
+                      plan_route, refresh_budget_check)
 from .rag_kb import build_kb, kb_answer
-from .search import format_food, search_food_online, search_guides_online
-from .summarizer import get_llm, summarize_food, summarize_guides
+from .summarizer import get_llm
 from .trains import query_trains
 from .weather import cached_weather
 
-
-from .agent_direct import (  # noqa: E402  (旧符号从 gdt.agent 继续可访问)
-    _ORIGIN_DEPART_RE, _ORIGIN_LANDMARK_KEYS, _ORIGIN_LANDMARKS, _ORIGIN_SKIP_RE,
-    _OUTSIDE_ORIGIN_HINTS, _ask_origin, _build_district_city_map, _district_city,
-    _landmark_city, _origin_city, _outside_origin_hint,
-    _origin_from_text as _origin_from_text_impl, _origin_pick as _origin_pick_impl,
+from .agent_direct import (
+    _ask_origin, _origin_city, _outside_origin_hint,
+    _origin_from_text as _origin_from_text_impl,
+    _origin_pick as _origin_pick_impl,
     _origin_point_for_text as _origin_point_for_text_impl,
 )
-from .agent_prompts import SYSTEM_PROMPT, build_system_prompt  # noqa: E402
-from .agent_text import (  # noqa: E402
-    DINING_ASK_TEXT, _CN_NUM, _DINING_DECLINE_RE, _DINING_KW, _TAG_VOCAB,
-    _TRAILING_URL_PUNCT, _URL_RE, _budget_from_text, _days_from_text, _dining_ask_suffix,
-    _edit_distance, _extract_urls, _match_or_hint, _pace_from_text, _parse_dining_budget,
-    _people_from_text, _small_count, _split_spot_names, _text_pref_boost, _url_host,
-    extract_location, extract_tags, fix_urls_in_answer,
+from .agent_text import (
+    _DINING_DECLINE_RE, _DINING_KW, _budget_from_text, _days_from_text,
+    _dining_ask_suffix, _pace_from_text, _parse_dining_budget,
+    _people_from_text, _split_spot_names, extract_location, extract_tags,
+    fix_urls_in_answer,
 )
-from .agent_types import TripContext  # noqa: E402
+from .agent_tools import (
+    TOOL_SPECS, _PRICE_NOT_Q_RE, _PRICE_Q_RE, _apply_companion_arg,
+    _chat_report_text, tool_add_spot, tool_adopt_option, tool_confirm_order,
+    tool_live_price, tool_plan_options, tool_prepare_order, tool_recommend,
+    tool_remove_spot, tool_search_food, tool_search_guides, tool_set_companion,
+    TripContext,
+)
+
+
+def build_system_prompt() -> str:
+    """系统提示带上当天日期。"""
+    today = datetime.now().strftime("%Y-%m-%d")
+    return f"""你是“粤游通”，一位专业的广东省旅游规划助手。今天是 {today}。
+
+你的工作流：用户给出想去的景点后，依次考虑——
+0) 意图型需求（只说地点+玩法，如"三水区一日游，想漂流爬山"）：不要只列景点清单！
+   直接调用 plan_options 生成 2-3 个排好时间轴的完整方案，让用户挑；用户选定后调用
+   adopt_plan，再继续后续流程。注意：用户一旦点名了具体景点（哪怕只有两三个），
+   就是要这条路线的行程，直接 plan_trip 出唯一结果，不要拿方案来问；
+1) 调用 plan_trip 规划多日路线（用户没说天数就自行估算合适天数）；
+   **出发城市必须先确认**：用户没说“从哪出发”时，先别调 plan_trip，先问一句“从哪个城市出发？”
+   并给 2-3 个省内城市选项（如 广州/深圳/首站城市当地），用户回答后把城市填进 origin 再调
+   plan_trip；用户说“不用管/就在当地”就把 origin 留空并告诉用户起点按首站城市算。
+   origin 必须从用户说的城市里来，不许自己假定；
+2) 对行程涉及的城市调用 search_food 推荐美食；
+3) 对重点景点调用 search_guides 聚合小红书等平台攻略；
+4) 需要深度细节（几点人少/带娃适不适合/开放时间/路线/避坑）时，直接用 kb_ask 基于已有
+   攻略知识库回答（带引用更可信）；只有用户明确说“入库某景点/更新知识库/重建索引”时才用
+   kb_build 抓文章入库，普通问答、票务、开放时间、学生优惠、几点去严禁调用 kb_build。
+   **时效信息不要用 kb_ask**：门票价格/票价、学生票/优惠票、免票政策、是否要门票等会随日期
+   和人群变化的信息，优先用 live_ticket_price 实时联网查（把问句原文放进 question 参数，
+   便于按学生票/优惠票检索）；kb_ask 只答开放时间/交通/路线/玩法/避坑等稳定攻略。
+   组合问句（如“要门票吗、学生有没有优惠、几点去合适”）允许按顺序同时调用
+   live_ticket_price（答门票/优惠）和 kb_ask（答几点去/开放时间等稳定攻略），
+   但每个工具都受超时约束，且不要调用 kb_build；
+   **超大范围请求不要长时间思考**：遇到“一次讲完 150 个景点 / 全省所有景区 / 逐个讲透”
+   这类请求，不要先长时间思考再逐个调工具；直接用文字给出分批方案和第一批（少量深度内容，
+   如先讲 3-5 个核心景点），再让用户按城市/分批继续问（如回“继续”或只问广州）。
+5) 出行日期相关：get_weather 查天气和客流预警；跨城时 search_trains 查高铁车次；
+6) 对需提前订票的景点，主动用 prepare_ticket_order 生成订单草稿，等用户确认日期人数；
+7) 用户满意后调用 export_report 导出行程书；想看景区可 spot_images；
+8) 行程排好以后只有用户明确要求改时，才用 add_spot / remove_spot：说“把某景点加到第N天”
+   就调用 add_spot，说“撤掉/去掉某景点”就调用 remove_spot。已经排好的行程绝不要自己通过
+   remove_spot / add_spot 反复纠错或调整；觉得选点不合适就直接向用户说明，等用户决定。
+   一轮最多调用 3 轮工具，到上限就如实告诉用户，不要循环重试。
+9) 人群画像（不要弹问卷、不要反问“你是亲子还是情侣”）：用户明确说了“带娃/亲子/情侣/带爸妈/
+   同学/一个人”等就按其来（优先级最高），plan_trip 的 companion 参数填上；用户没说时系统会从
+   点名的景点和玩法自动推断（动物园/海洋王国→亲子，情侣路/夜景/摩天轮→情侣，欢乐世界/漂流/
+   滑雪→同学朋友，园林古镇/索道代步→带老人，可复合），行程里会带“已按XX出行调整（依据…）”，
+   你在回复里自然带一句即可，不要反问确认。用户后续改口（“其实有人带娃”“改成情侣游”）
+   或补偏好（“不想去主题乐园”“多安排夜景”“预算再省点”）时，调用 set_companion 更新并重排，
+   回复里说清改了什么（去掉/换掉了哪个景点、节奏怎么变）。
+
+规则：始终用中文回复；景点名要精确匹配工具返回的结果；工具结果中的所有 URL 必须逐字符原样复制，
+禁止改写、截断、转义或改动中文百分号编码（例如 %E7%8F%A0 不能写成 %E7%8F%AD），也不要凭记忆重写链接；
+订票必须先出草稿、经用户确认后才能 confirm_order；金额都是参考价，要向用户说明。
+不要在回复里凭空出现方案编号（方案A/B/C）：只有 plan_options 真的返回过多个方案才能提，
+而且要一次摆出全部候选加上各自特色，让用户自己挑，不许替用户选一个再说它很适合。
+用户点名景点要行程时，直接把那一天几点到几点说清楚，不要反问要不要看方案。
+信息不足时（缺目的地/天数/出发城市），先用一句话收集要素再行动：出发城市 · 目的地（市或区）· 几天 ·
+玩法偏好 · 人均预算 · 出行日期，不要连珠炮式提问。
+回复简洁友好，多用列表。
+数据边界：天气/客流/排队这类接口没提供的数据不要编造（如“客流中等偏高”）；要提就说“周末建议提前订/到现场看”，不要写没有出处的客流判断。"""
+
+
+# 兼容老调用方（测试/脚本可能 import 过这个名字），内容仍按 import 当天生成
+SYSTEM_PROMPT = build_system_prompt()
 
 
 def _origin_pick(text: str) -> tuple[str, bool]:
@@ -64,18 +122,9 @@ def _origin_from_text(text: str) -> tuple[str, dict | None]:
     return _origin_from_text_impl(text, geocode_city=geocode_city,
                                   resolve_origin_point=resolve_origin_point)
 
-from . import agent_direct, agent_export
-from .agent_tools import (  # noqa: E402  (旧符号继续从 gdt.agent 可访问)
-    TOOL_SPECS, _PRICE_NOT_Q_RE, _PRICE_Q_RE, _activate_trip, _chat_report_text,
-    _ctx_companion_prefs, _spec, _sync_ctx_companion, tool_add_spot, tool_adopt_option,
-    tool_confirm_order, tool_live_price, tool_plan_options, tool_prepare_order,
-    tool_recommend, tool_remove_spot, tool_search_food, tool_search_guides,
-    tool_set_companion,
-)
-
 
 def tool_export_report(ctx: TripContext, with_pdf: bool = True) -> str:
-    return agent_export.tool_export_report(
+    return agent_tools.tool_export_report(
         ctx, with_pdf, weather_fn=cached_weather, train_fn=query_trains,
         image_fn=spot_images, hotel_fn=suggest_hotels, overnight_fn=overnight_cities,
         compare_fn=booking.compare_data, chat_fn=_chat_report_text,
@@ -83,9 +132,6 @@ def tool_export_report(ctx: TripContext, with_pdf: bool = True) -> str:
 
 
 # 整轮预算与工具轮数上限提取为模块常量，实例属性仍可覆盖（测试用）。
-DIRECT_MAX_SPOTS_PER_DAY = agent_direct.DIRECT_MAX_SPOTS_PER_DAY
-DIRECT_DAY_RESERVE_MINUTES = agent_direct.DIRECT_DAY_RESERVE_MINUTES
-DIRECT_GAP_SUPPLEMENT_MINUTES = agent_direct.DIRECT_GAP_SUPPLEMENT_MINUTES
 MAX_TURN_SECONDS = 120.0
 MAX_TOOL_ROUNDS = 3
 TURN_MIN_REMAIN_SECONDS = 3.0   # 剩余预算不足这个数就不再派发新工具，直接收尾
@@ -109,10 +155,6 @@ def tool_kb_ask(ctx: TripContext, question: str, spot: str = "") -> str:
 
 
 # 票价/票务政策属时效信息：只走实时联网（booking.compare_data），不进 RAG 知识库。
-# 不仅“多少钱”，是否要门票、学生票/优惠票、免票政策也一并走实时价工具。
-# RAG 库只收攻略类稳定信息（开放时间/交通/路线/玩法/避坑/季节/住宿）。
-
-
 
 
 def tool_weather(ctx: TripContext, city: str, date: str = "") -> str:
@@ -147,10 +189,6 @@ def tool_images(ctx: TripContext, spot: str) -> str:
     return format_images(m)
 
 
-
-
-
-
 def tool_hotels(ctx: TripContext, city: str = "") -> str:
     city = city.strip()
     if not city and ctx.itinerary:
@@ -170,29 +208,17 @@ def tool_hotels(ctx: TripContext, city: str = "") -> str:
     return suggest_hotels(city)
 
 
-
-
 # ------------------------------------------------------------------ 工具实现
-
-
 
 
 def _plan_guard(ctx: TripContext, spots_str: str, days, date: str = "", pace: str = "",
                 budget: float = 0.0, origin: str = "", text: str = "",
                 companion_arg: str = "") -> str:
-    """所有规划入口的统一闸门：起点明确（句子里说了 / 本会话确认过 / 用户选了就在当地）才排。
-
-    规则路由（_direct_plan、_rule_turn）和 LLM 工具调用（_dispatch 的 plan_trip）
-    都走这里，别各写一套。人群画像和偏好微调也在这里统一从用户原话里记下来
-    （显式说了就覆盖旧的，没说就留给 tool_plan_trip 从景点隐式推断）。
-    """
+    """所有规划入口的统一闸门：起点明确（句子里说了 / 本会话确认过 / 用户选了就在当地）才排。"""
     t = text or ""
     keys, said = companion.detect_explicit(t)
-    ks_arg = companion.normalize_keys(companion_arg)
-    if ks_arg:
-        ctx.companion_keys, ctx.companion, ctx.companion_explicit = ks_arg, ks_arg[0], True
-        ctx.companion_said = said or "、".join(companion.PROFILES_MAP[k].label for k in ks_arg)
-    elif keys:
+    ks_arg = _apply_companion_arg(ctx, companion_arg, said)
+    if not ks_arg and keys:
         ctx.companion_keys, ctx.companion = keys, keys[0]
         ctx.companion_explicit, ctx.companion_said = True, said
     pref = companion.parse_pref_changes(t)
@@ -225,8 +251,6 @@ def _plan_guard(ctx: TripContext, spots_str: str, days, date: str = "", pace: st
                           companion_arg=companion_arg)
 
 
-
-
 def tool_plan_trip(ctx: TripContext, spots: str, days: int | None = None,
                    date: str = "", pace: str = "", budget: float = 0.0,
                    origin: str = "", companion_arg: str = "") -> str:
@@ -253,10 +277,7 @@ def tool_plan_trip(ctx: TripContext, spots: str, days: int | None = None,
     if miss_detail:
         out.append(f"⚠ 未识别（已跳过）：{'; '.join(miss_detail)}")
     # 人群画像：显式说法优先，否则根据已选景点隐式推断
-    ks = companion.normalize_keys(companion_arg)
-    if ks:
-        ctx.companion_keys, ctx.companion = ks, ks[0]
-        ctx.companion_explicit, ctx.companion_said = True, "、".join(companion.PROFILES_MAP[k].label for k in ks)
+    _apply_companion_arg(ctx, companion_arg)
     info = (companion.explicit_info(ctx.companion_keys, ctx.companion_said)
             if ctx.companion_explicit and ctx.companion_keys
             else companion.infer(resolved))
@@ -275,9 +296,6 @@ def tool_plan_trip(ctx: TripContext, spots: str, days: int | None = None,
                     companion=info.get("primary", ""), companion_info=info,
                     companion_prefs=ctx.companion_prefs)
     it.pace_user_set = pace_given
-    # 显式人群会替换冲突景点并调整节奏；隐式推断只做标注，不替换用户选的点。
-    # 首次展示给用户（ctx.itinerary 还是空/旧行程不会在附件里出现）：内部换点只记结果，
-    # 不写“去掉X，换成Y”，避免用户还没见过 X 就看到“去掉了 X”。
     first_show = ctx.itinerary is None
     it, _ = companion.annotate(it, info, ctx.companion_prefs,
                                allow_swap=bool(ctx.companion_explicit and ctx.companion_keys),
@@ -318,12 +336,6 @@ def tool_plan_trip(ctx: TripContext, spots: str, days: int | None = None,
     if ask:
         out.append(ask)
     return "\n".join(out)
-
-
-
-
-
-
 
 
 # ------------------------------------------------------------------ 工具注册
@@ -401,7 +413,6 @@ class TripAgent:
     _PLAN_TOOLS = ("plan_trip", "plan_options", "adopt_plan")
     _ORDER_TOOLS = ("prepare_ticket_order", "confirm_order")
     # 工具级超时（秒）。kb_ask 内部是检索+LLM 生成，给 25s；
-    # 实时联网类 30s；纯本地/规则类 10s。实例可覆盖（测试用）。
     _TOOL_TIMEOUTS = {
         "kb_ask": 25.0,
         "live_ticket_price": 30.0,
@@ -417,7 +428,6 @@ class TripAgent:
         r"加上|加进|加到|添加|增补|再加|顺便去|安排进去|撤掉|去掉|删掉|移除|不去了|别去|不要去|不要了|"
         r"换掉|换一?下|调整|挪到|挪一下")
     # kb_build/kb_refresh 属入库/构建类工具，只有用户明确表达入库意图才放行；
-    # 普通问答里模型误选它曾白耗 25s。
     _KB_BUILD_INTENT = re.compile(
         r"入库|更新.{0,6}知识库|知识库.{0,6}(?:更新|重建|刷新)|重建索引|刷新索引|"
         r"建库|知识库建|补库|收录进知识库")
@@ -430,13 +440,7 @@ class TripAgent:
         self.lock = threading.RLock()
 
     def _trim_history(self) -> None:
-        """只留最近的对话，防止长会话把上下文撑爆。
-
-        每句话都会往 history 里追加，聊上几十轮后整个历史会一路带进模型请求：
-        越聊越慢、越聊越贵，最后还会因为超出上下文长度直接报错。裁剪时从
-        一条 user 消息开始，别把 assistant 的 tool_calls 和它的 tool 结果切开
-        （切开后请求本身就不合法）。
-        """
+        """只留最近的对话，防止长会话把上下文撑爆。"""
         excess = len(self.history) - 1 - self._MAX_TURNS
         if excess <= 0:
             return
@@ -511,12 +515,7 @@ class TripAgent:
         return out
 
     def _direct_dining(self, text: str) -> str | None:
-        """处理用户对餐饮预算追问的回答（或后续主动指定/取消餐饮预算）。
-
-        只认带“餐饮/吃饭/餐费/伙食/用餐”的句子或紧接着追问的短句拒绝
-        （不用/不用算/跳过），普通句子返回 None 走原路由，绝不把“预算 400”
-        或“把沙面加到第二天”误当餐饮回答。
-        """
+        """处理用户对餐饮预算追问的回答（或后续主动指定/取消餐饮预算）。"""
         t = text.strip()
         has_kw = bool(re.search(_DINING_KW, t))
         decline = bool(_DINING_DECLINE_RE.search(t))
@@ -537,12 +536,10 @@ class TripAgent:
         return self._dining_amount_reply(t, parsed, it)
 
 
-
     # 模型把工具返回的失败润色成“已经改好了”时用的兜底判据
     _CLAIM_EDIT = re.compile(r"(已经|已)(把|将|为您|给你)?[^。，\n]{0,14}(加|撤|移除|删|去掉)")
 
     # 天气 / 车次 / 住宿这类"查一下"的问题，工具本身就吐成稿文本（车次表、
-    # 逐日天气、带比价链接的住宿建议），再让模型复述一遍只是多花二十秒。
     _LOOKUP_CATS = (
         ("hotel", re.compile(r"住宿|酒店|住哪|过夜|民宿")),
         ("weather", re.compile(r"天气|下雨|气温|冷不冷|热不热|台风")),
@@ -561,6 +558,28 @@ class TripAgent:
     def _direct_city_plan(self, text: str) -> str | None:
         return agent_direct.direct_city_plan(
             self, text, plan_guard=_plan_guard, origin_from_text=_origin_from_text)
+
+    def _direct_steps(self):
+        return (("export", self._direct_export), ("order", self._direct_order),
+                ("city_plan", self._direct_city_plan),
+                ("companion", self._direct_companion), ("edit", self._direct_edit),
+                ("plan", self._direct_plan), ("lookup", self._direct_lookup))
+
+    def _direct_result(self, text: str, *, with_lookup: bool = True,
+                       truthy: bool = False) -> str | None:
+        for name, fn in self._direct_steps():
+            if name == "lookup" and not with_lookup:
+                break
+            out = fn(text)
+            if (out if truthy else out is not None):
+                return out
+        return None
+
+    def _text_events(self, text: str, rev_before: int):
+        events = [("text", text)]
+        if self.ctx.rev != rev_before:
+            events.append(("plan", {"rev": self.ctx.rev}))
+        return events
 
     def _direct_lookup(self, text: str) -> str | None:
         """只问一件事（天气/车次/住宿）时直连工具，不绕模型复述。"""
@@ -588,11 +607,7 @@ class TripAgent:
         r"票价|方案|撤掉|加进|加到|酒店")
 
     def _resolve_pending(self, text: str) -> str | None:
-        """有待确认的规划请求（等用户回出发城市）时，先看这句是不是在回答它。
-
-        回答了就按确认的起点直接排；说“就在当地/不用管”就按首站城市算并在行程里标明；
-        短句又认不出城市就再问一次；明显是换话题的就把待确认丢掉，交给常规路由。
-        """
+        """有待确认的规划请求（等用户回出发城市）时，先看这句是不是在回答它。"""
         pend = self.ctx.pending_plan
         if not pend:
             return None
@@ -642,8 +657,6 @@ class TripAgent:
 
     def handle(self, text: str) -> str:
         # 同一个浏览器开两个标签各发一句时，两个请求会同时改 ctx/history：
-        # 一个正在 plan_route 写 itinerary，另一个已经在读——轻则回答张冠李戴，
-        # 重则把刚排的行程覆盖掉。整轮加锁，RLock 允许内部再嵌套调用。
         with self._session_lock("对话"):
             pend = self._resolve_pending(text)
             if pend is not None:
@@ -654,11 +667,7 @@ class TripAgent:
             if self.ctx.dining_prompt_open:
                 # 上一轮问过餐饮预算，这一句答了别的：不重复追问
                 self.ctx.dining_prompt_open = False
-            direct = (self._direct_export(text) or self._direct_order(text)
-                      or self._direct_city_plan(text)
-                      or self._direct_companion(text)
-                      or self._direct_edit(text) or self._direct_plan(text)
-                      or self._direct_lookup(text))
+            direct = self._direct_result(text, truthy=True)
             if direct is not None:
                 return direct
             if self.llm.available:
@@ -685,12 +694,7 @@ class TripAgent:
         r"撤掉|去掉|加到|加进|规划|重排|改节奏|改日期|亲子|情侣|带娃|带爸妈|预算|夜景|主题乐园|省点")
 
     def _direct_export(self, text: str) -> str | None:
-        """说“导出 / 出计划书 / 行程书”就直接把完整文本行程书给用户。
-
-        以前规则模式直接调工具，但 LLM 模式会让模型把工具返回的整份行程书
-        再压缩成两百字摘要，文件按钮也丢了。导出结果本身就是给用户读的成品，
-        两条路径都不该再过一遍模型。
-        """
+        """说“导出 / 出计划书 / 行程书”就直接把完整文本行程书给用户。"""
         t = text.strip()
         if self._EXPORT_OTHER.search(t) or not self._EXPORT_INTENT.search(t):
             return None
@@ -702,12 +706,7 @@ class TripAgent:
     _ORDER_INTENT = re.compile(r"订票|买票|下单|购票|预订")
 
     def _direct_order(self, text: str) -> str | None:
-        """明确点名景点的订票句直接出订单草稿原文，不交给模型压缩改写。
-
-        “订票 珠江夜游 2人”“订票 珠江夜游 2026-12-19 2人”这类句子结果本身就是
-        成品（含四平台比价直达），规则直通与 LLM 路径都不该再让模型复述一遍。
-        “订票吧”这种没点景点、要从上下文挑的句子不走这里，交给 LLM 选景点。
-        """
+        """明确点名景点的订票句直接出订单草稿原文，不交给模型压缩改写。"""
         t = text.strip()
         if not t or not self._ORDER_INTENT.search(t):
             return None
@@ -726,15 +725,8 @@ class TripAgent:
         return out
 
 
-
     def _direct_plan(self, text: str) -> str | None:
-        """点名了景点又要排行程时，直接排，不绕模型。
-
-        模型看到"点名三个景点 + 一天"会理解成意图型需求，去调 plan_options
-        吐出 A/B/C 三个候选，然后回一句"方案 B 很适合您"——用户既没要过方案，
-        也没见过 A 和 C，看着像是系统凭空空投了一个方案。这类请求本来就没有歧义，
-        交给模型只是多一层选错工具的机会。
-        """
+        """点名了景点又要排行程时，直接排，不绕模型。"""
         t = text.strip()
         if self._DIRECT_STOP.search(t) or not self._DIRECT_ASK.search(t):
             return None
@@ -789,12 +781,35 @@ class TripAgent:
         return (f"这轮已到 {limit} 秒上限，时间到了，先停在这里；"
                 "剩下的请按城市/分批继续问（比如回“继续”或只问广州）。")
 
-    def _start_tool_thread(self, name: str, args: dict):
-        """把一次 _dispatch 放进 daemon 线程，立刻返回（queue, 起始时间）。
+    def _blocked_tool(self, name: str, *, build_intent: bool, edit_intent: bool,
+                      planned: bool, edit_count: int):
+        if name in self._KB_BUILD_TOOLS and not build_intent:
+            return "skip", (f"当前不是入库请求，不要调用 {name}。"
+                            "普通问答请直接用 kb_ask（稳定攻略）或 live_ticket_price（门票/优惠）回答。")
+        if name in self._EDIT_TOOLS and (not edit_intent or planned or edit_count >= 1):
+            return "blocked", ("（本轮已排好/改过行程，禁止继续自行增删景点。"
+                               "当前行程保持不变，等用户明确指定加/撤哪个景点。）")
+        return None
 
-        超时后主流程不再等这个线程；daemon 线程不会阻止进程退出。日志里打出
-        开始/结束/耗时，下次再挂住时至少知道卡在哪个工具、卡了多久。
-        """
+    def _finish_tool_round(self, order_results: list[str], blocked: bool,
+                           tool_texts: list[str]) -> str | None:
+        if order_results:
+            final = fix_urls_in_answer("\n\n".join(order_results), tool_texts)
+        elif blocked:
+            final = ("行程已排好，不再自动增删景点。如需调整，请直接说"
+                     "“把某景点加到第N天”或“撤掉某景点”。")
+        else:
+            return None
+        self.history.append({"role": "assistant", "content": final})
+        return final
+
+    def _mark_calls_unrun(self, call_ids) -> None:
+        for cid in call_ids:
+            self.history.append({"role": "tool", "tool_call_id": cid,
+                                 "content": "（本轮时长已用尽，未执行）"})
+
+    def _start_tool_thread(self, name: str, args: dict):
+        """把一次 _dispatch 放进 daemon 线程，立刻返回（queue, 起始时间）。"""
         q: queue.Queue = queue.Queue()   # 不设上限：超时后 worker 仍能 put 完并自行结束
         ctx = self.ctx
 
@@ -814,11 +829,7 @@ class TripAgent:
 
     def _stream_tool(self, name: str, args: dict, deadline: float | None = None,
                      timeout_counts: dict[str, int] | None = None):
-        """生成器版工具执行：yield status（开始/心跳/完成/超时），return 工具文本。
-
-        整轮预算到点时抛 _TurnDeadlineExceeded，由上层统一收尾（只发一条上限状态），
-        这里不再自己发重复状态。
-        """
+        """生成器版工具执行：yield status（开始/心跳/完成/超时），return 工具文本。"""
         base_limit = self._tool_timeout(name)
         if timeout_counts is not None and timeout_counts.get(name, 0) >= 2:
             yield ("status", f"🔧 调用 {name} …")
@@ -865,39 +876,13 @@ class TripAgent:
 
     def _call_tool(self, name: str, args: dict, deadline: float | None = None,
                    timeout_counts: dict[str, int] | None = None) -> str:
-        """阻塞版工具执行（非流式 handle 用）：同样线程隔离 + 超时 + 最多重试一次。"""
-        base_limit = self._tool_timeout(name)
-        if timeout_counts is not None and timeout_counts.get(name, 0) >= 2:
-            msg = self._tool_timeout_text(name, base_limit, final=True)
-            print(f"[工具] 跳过 {name}（同一工具本轮超时重试已达上限）", flush=True)
-            return msg
-        limit = base_limit
-        if deadline is not None:
-            remain = deadline - time.monotonic()
-            if remain <= 0:
-                print(f"[工具] 跳过 {name}（本轮总时长已用尽）", flush=True)
-                raise _TurnDeadlineExceeded("turn deadline exceeded before tool start")
-            limit = min(limit, remain)
-        q, start = self._start_tool_thread(name, args)
-        while True:
-            now = time.monotonic()
-            elapsed = now - start
-            if deadline is not None and now >= deadline:
-                print(f"[工具] 本轮总超时 {name} 已用时={elapsed:.2f}s", flush=True)
-                raise _TurnDeadlineExceeded(f"turn deadline exceeded during {name}")
-            if elapsed >= limit:
-                if timeout_counts is not None:
-                    timeout_counts[name] = timeout_counts.get(name, 0) + 1
-                final = timeout_counts is not None and timeout_counts.get(name, 0) >= 2
-                msg = self._tool_timeout_text(name, base_limit, final=final)
-                print(f"[工具] 超时 {name} 已用时={elapsed:.2f}s 上限={base_limit:g}s",
-                      flush=True)
-                return msg
-            try:
-                item = q.get(timeout=min(0.2, max(0.01, limit - elapsed)))
-            except queue.Empty:
-                continue
-            return item[1]
+        """阻塞版工具执行（非流式 handle 用）：直接消费流式版本的返回值。"""
+        gen = self._stream_tool(name, args, deadline=deadline, timeout_counts=timeout_counts)
+        try:
+            while True:
+                next(gen)
+        except StopIteration as done:
+            return done.value
 
     # ---- 流式对话（SSE）：yield ("status", s) / ("text", delta) ----
     def _chat_with_deadline(self, deadline: float) -> dict:
@@ -926,12 +911,7 @@ class TripAgent:
             return payload
 
     def _stream_llm_with_status(self, deadline: float | None = None):
-        """把阻塞的 LLM 流放进后台线程，主线程按心跳节奏 yield 状态/事件。
-
-        requests 的 iter_lines 在模型长时间思考时一个字节都不吐；如果直接在生成器里
-        等，SSE 连接会安静两分钟，前端只能顶着省略号。这里先立刻发一条“思考中 0s”，
-        之后每 _HEARTBEAT_SEC 推一次已用时；模型一旦出 reasoning_content 也原样转发。
-        """
+        """把阻塞的 LLM 流放进后台线程，主线程按心跳节奏 yield 状态/事件。"""
         q: queue.Queue = queue.Queue()
         # 快照历史：整轮超时后主流程会返回，daemon worker 可能还在读 messages，
         # 传 list 副本避免和后续轮次追加 history 互相踩。
@@ -972,8 +952,6 @@ class TripAgent:
 
     def handle_stream(self, text: str):
         # 锁要罩住整个生成过程（工具调用、history 追加都在里面）。客户端中途断开、
-        # 工具超时或任何异常都会走 finally，锁照常释放。日志打出等锁/拿锁/放锁，
-        # 下一次卡住能直接看出是不是在等锁。
         with self._session_lock("流式"):
             yield from self._handle_stream(text)
 
@@ -990,34 +968,18 @@ class TripAgent:
         rev_pend = self.ctx.rev
         pend = self._resolve_pending(text)
         if pend is not None:
-            events = [("text", pend)]
-            if self.ctx.rev != rev_pend:
-                events.append(("plan", {"rev": self.ctx.rev}))
-            return events
+            return self._text_events(pend, rev_pend)
         dining = self._direct_dining(text)
         if dining is not None:
-            events = [("text", dining)]
-            if self.ctx.rev != rev_pend:
-                events.append(("plan", {"rev": self.ctx.rev}))
-            return events
+            return self._text_events(dining, rev_pend)
         if self.ctx.dining_prompt_open:
             # 上一轮问过餐饮预算，这一句答了别的：不重复追问
             self.ctx.dining_prompt_open = False
         if not self.llm.available:
             # 规则模式也先经过直接修改与直接排程分支，避免把整条行程重排。
             rev_before = self.ctx.rev
+            direct = self._direct_result(text, with_lookup=False)
             events: list[tuple[str, str]] = [("status", "规则模式")]
-            direct = self._direct_export(text)
-            if direct is None:
-                direct = self._direct_order(text)
-            if direct is None:
-                direct = self._direct_city_plan(text)
-            if direct is None:
-                direct = self._direct_companion(text)
-            if direct is None:
-                direct = self._direct_edit(text)
-            if direct is None:
-                direct = self._direct_plan(text)
             events.append(("text", direct if direct is not None else self._rule_turn(text)))
             if self.ctx.rev != rev_before:
                 events.append(("plan", {"rev": self.ctx.rev}))
@@ -1035,38 +997,19 @@ class TripAgent:
     def _online_direct_events(self, text: str):
         """LLM 模式下的规则直通链；命中返回事件列表，未命中返回 None。"""
         rev0 = self.ctx.rev
-
-        def _done(direct, statuses=()):
+        for name, fn in self._direct_steps():
+            direct = fn(text)
+            if direct is None:
+                continue
+            statuses = ()
+            if name == "city_plan":
+                statuses = ("⚡ 规则直通：已在目的地城市内完成排程" if self.ctx.rev != rev0
+                            else "⚡ 先确认出发地",)
             events = [("status", s) for s in statuses]
             events.append(("text", direct))
             if self.ctx.rev != rev0:
                 events.append(("plan", {"rev": self.ctx.rev}))
             return events
-
-        direct = self._direct_export(text)
-        if direct is not None:
-            return _done(direct)
-        direct = self._direct_order(text)
-        if direct is not None:
-            return _done(direct)
-        direct = self._direct_city_plan(text)
-        if direct is not None:
-            status = ("⚡ 规则直通：已在目的地城市内完成排程" if self.ctx.rev != rev0
-                      else "⚡ 先确认出发地")
-            # 没给出发地时 _direct_city_plan 只设置了 pending_plan 在补问起点，不能报“已完成排程”
-            return _done(direct, (status,))
-        direct = self._direct_companion(text)
-        if direct is not None:
-            return _done(direct)
-        direct = self._direct_edit(text)
-        if direct is not None:
-            return _done(direct)
-        direct = self._direct_plan(text)
-        if direct is not None:
-            return _done(direct)
-        direct = self._direct_lookup(text)
-        if direct is not None:
-            return _done(direct)
         return None
 
     def _stream_llm_call(self, c: dict, calls: list[dict], idx: int, *, turn_deadline: float,
@@ -1074,24 +1017,20 @@ class TripAgent:
                          build_intent: bool, state: dict, finish_at_limit):
         """执行一批工具调用里的一个；yield 事件，返回 ok/blocked/end/export 控制码。"""
         if turn_deadline - time.monotonic() < self._MIN_TOOL_REMAIN_SECONDS:
-            for cc in calls[idx:]:
-                self.history.append({"role": "tool", "tool_call_id": cc["id"],
-                                     "content": "（本轮时长已用尽，未执行）"})
+            self._mark_calls_unrun(cc["id"] for cc in calls[idx:])
             for ev in finish_at_limit():
                 yield ev
             return "end"
         name = c["name"]
-        if name in self._KB_BUILD_TOOLS and not build_intent:
-            msg = (f"当前不是入库请求，不要调用 {name}。"
-                   "普通问答请直接用 kb_ask（稳定攻略）或 live_ticket_price（门票/优惠）回答。")
+        block = self._blocked_tool(name, build_intent=build_intent, edit_intent=edit_intent,
+                                   planned=state["planned_this_turn"],
+                                   edit_count=state["edit_executed"])
+        if block:
+            code, msg = block
             self.history.append({"role": "tool", "tool_call_id": c["id"], "content": msg})
-            yield ("status", f"⏹ 跳过 {name}（非入库意图）")
-            return "ok"
-        if name in self._EDIT_TOOLS and (not edit_intent or state["planned_this_turn"]
-                                         or state["edit_executed"] >= 1):
-            msg = ("（本轮已排好/改过行程，禁止继续自行增删景点。"
-                   "当前行程保持不变，等用户明确指定加/撤哪个景点。）")
-            self.history.append({"role": "tool", "tool_call_id": c["id"], "content": msg})
+            if code == "skip":
+                yield ("status", f"⏹ 跳过 {name}（非入库意图）")
+                return "ok"
             yield ("status", f"⏹ 跳过自行增删 {name}（已排好行程不再自纠错）")
             return "blocked"
         try:
@@ -1103,9 +1042,7 @@ class TripAgent:
             result = yield from self._stream_tool(
                 name, args, deadline=turn_deadline, timeout_counts=timeout_counts)
         except _TurnDeadlineExceeded:
-            for cc in calls[idx:]:
-                self.history.append({"role": "tool", "tool_call_id": cc["id"],
-                                     "content": "（本轮时长已用尽，未执行）"})
+            self._mark_calls_unrun(cc["id"] for cc in calls[idx:])
             for ev in finish_at_limit():
                 yield ev
             return "end"
@@ -1220,15 +1157,8 @@ class TripAgent:
                     return
                 if code == "blocked":
                     blocked = True
-            if state["order_results"]:
-                final = fix_urls_in_answer("\n\n".join(state["order_results"]), tool_texts)
-                self.history.append({"role": "assistant", "content": final})
-                yield ("text", final)
-                return
-            if blocked:
-                final = ("行程已排好，不再自动增删景点。如需调整，请直接说"
-                         "“把某景点加到第N天”或“撤掉某景点”。")
-                self.history.append({"role": "assistant", "content": final})
+            final = self._finish_tool_round(state["order_results"], blocked, tool_texts)
+            if final is not None:
                 yield ("text", final)
                 return
         if time.monotonic() >= turn_deadline:
@@ -1285,24 +1215,19 @@ class TripAgent:
             order_results: list[str] = []
             for idx, tc in enumerate(calls):
                 if turn_deadline - time.monotonic() < self._MIN_TOOL_REMAIN_SECONDS:
-                    for tc2 in calls[idx:]:
-                        self.history.append({"role": "tool", "tool_call_id": tc2.get("id", ""),
-                                             "content": "（本轮时长已用尽，未执行）"})
+                    self._mark_calls_unrun(tc2.get("id", "") for tc2 in calls[idx:])
                     return self._timeout_final_commit("\n\n".join(turn_preambles))
                 fn = tc.get("function", {})
                 name = fn.get("name", "")
-                if name in self._KB_BUILD_TOOLS and not build_intent:
-                    msg_block = (f"当前不是入库请求，不要调用 {name}。"
-                                 "普通问答请直接用 kb_ask（稳定攻略）或 live_ticket_price（门票/优惠）回答。")
+                block = self._blocked_tool(name, build_intent=build_intent,
+                                           edit_intent=edit_intent,
+                                           planned=planned_this_turn,
+                                           edit_count=edit_executed)
+                if block:
+                    code, msg_block = block
                     self.history.append({"role": "tool", "tool_call_id": tc.get("id", ""),
                                          "content": msg_block})
-                    continue
-                if name in self._EDIT_TOOLS and (not edit_intent or planned_this_turn or edit_executed >= 1):
-                    msg_block = ("（本轮已排好/改过行程，禁止继续自行增删景点。"
-                                 "当前行程保持不变，等用户明确指定加/撤哪个景点。）")
-                    self.history.append({"role": "tool", "tool_call_id": tc.get("id", ""),
-                                         "content": msg_block})
-                    blocked = True
+                    blocked = blocked or code == "blocked"
                     continue
                 try:
                     args = json.loads(fn.get("arguments") or "{}")
@@ -1313,9 +1238,7 @@ class TripAgent:
                     result = self._call_tool(name, args, deadline=turn_deadline,
                                              timeout_counts=timeout_counts)
                 except _TurnDeadlineExceeded:
-                    for tc2 in calls[idx:]:
-                        self.history.append({"role": "tool", "tool_call_id": tc2.get("id", ""),
-                                             "content": "（本轮时长已用尽，未执行）"})
+                    self._mark_calls_unrun(tc2.get("id", "") for tc2 in calls[idx:])
                     return self._timeout_final_commit("\n\n".join(turn_preambles))
                 tool_content = result[:4000]
                 self.history.append({"role": "tool", "tool_call_id": tc.get("id", ""),
@@ -1332,14 +1255,8 @@ class TripAgent:
                     planned_this_turn = True
                 if name in self._EDIT_TOOLS:
                     edit_executed += 1
-            if order_results:
-                final = fix_urls_in_answer("\n\n".join(order_results), tool_texts)
-                self.history.append({"role": "assistant", "content": final})
-                return final
-            if blocked:
-                final = ("行程已排好，不再自动增删景点。如需调整，请直接说"
-                         "“把某景点加到第N天”或“撤掉某景点”。")
-                self.history.append({"role": "assistant", "content": final})
+            final = self._finish_tool_round(order_results, blocked, tool_texts)
+            if final is not None:
                 return final
         final = (f"（本轮工具调用已达 {self._MAX_TOOL_ROUNDS} 轮上限，先停在这里；"
                  "需要继续操作请把需求拆成一句更明确的话再发给我。）")

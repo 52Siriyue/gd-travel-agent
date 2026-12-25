@@ -1448,9 +1448,6 @@ def budget_check_line(it: Itinerary, budget: float | None = None) -> str:
     return f"💰 预算核查：{formula} ≈ 人均 ¥{_num_g(total)}（{scope}）{taxi_note}"
 
 
-def food_budget_per_day(it: Itinerary) -> float:
-    """把全程人均餐饮预算折算回“人均每天”，用于对话里说明口径。"""
-    return round(it.food_budget / max(1, len(it.days)), 2)
 
 
 def refresh_budget_check(it: Itinerary) -> None:

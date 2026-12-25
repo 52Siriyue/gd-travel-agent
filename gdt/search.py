@@ -445,9 +445,6 @@ def multi_search(query: str, max_results: int = 8, *, use_tavily: bool = True,
 
 
 # ---------------------------------------------------------------- 场景封装
-GUIDE_SITES = [("小红书", "xiaohongshu.com"), ("马蜂窝", "mafengwo.cn"),
-               ("携程社区", "you.ctrip.com"), ("知乎", "zhihu.com")]
-
 FOOD_WORDS = ("美食", "吃", "菜", "餐厅", "小吃", "老字号", "味道", "必吃", "推荐")
 
 

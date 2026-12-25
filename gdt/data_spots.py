@@ -257,7 +257,6 @@ SPOTS: list[Spot] = [
     _s("zh07", "御温泉", "珠海", 22.2500, 113.2800, 4.0, 128, True, ("温泉",), "下午", "斗门老牌日式温泉，套票制", (), district="斗门"),
 ]
 
-BY_ID = {s.id: s for s in SPOTS}
 BY_CITY: dict[str, list[Spot]] = {}
 for _s_ in SPOTS:
     BY_CITY.setdefault(_s_.city, []).append(_s_)

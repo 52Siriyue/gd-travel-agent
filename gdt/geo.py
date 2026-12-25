@@ -247,10 +247,6 @@ def resolve_origin_point(address: str) -> dict | None:
         return None
 
 
-# 兼容更直观的别名
-geocode_point = resolve_origin_point
-
-
 @dataclass
 class GeoPoint:
     name: str
