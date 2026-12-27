@@ -198,6 +198,9 @@ def test_kb_title_must_name_the_spot():
     assert not title_matches_spot("丹霞山的意思_丹霞山的解释_汉语词典", "丹霞山")
     assert not title_matches_spot("鼎湖山游玩攻略", "七星岩")
     assert not title_matches_spot("", "七星岩")
+    # 长全名的点标题只写简称也算点名（琶醍、日月贝）
+    assert title_matches_spot("广州夜生活｜海珠琶醍游玩攻略", "琶醍啤酒文化创意艺术区")
+    assert title_matches_spot("珠海日月贝夜景打卡", "珠海大剧院")
     # 图片搜索/搜索引擎结果是 JS 壳，标题再像也不能收
     assert _host_skip("https://image.so.com/i?q=七星岩")
     assert not _host_skip("https://www.jianshu.com/p/c0eeb442f3b6")

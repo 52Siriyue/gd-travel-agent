@@ -255,6 +255,17 @@ def title_matches_spot(title: str, spot_name: str) -> bool:
         return False
     if n in t:
         return True
+    # 标题写的是简称/别名也算点名：琶醍、日月贝这类全称很长的点，攻略标题
+    # 大多只用简称。2 字别名只对超长全名（≥10 字）生效，避免"长隆""东门"
+    # "祖庙"这类短全名配短别名的通用词把无关文章收进来。
+    spot, _ = match_spot(spot_name)
+    if spot:
+        for alias in (spot.name, *spot.aliases):
+            a = _norm(alias)
+            if a == n or len(a) < 2:
+                continue
+            if a in t and (len(a) >= 3 or len(n) >= 10):
+                return True
     # 全称太长时退一步看模糊匹配：如"广州长隆野生动物园全攻略"对"长隆野生动物世界"
     m, _ = match_spot(title)
     return bool(m and m.name == spot_name)
