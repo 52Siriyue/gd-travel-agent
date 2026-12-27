@@ -1,3 +1,4 @@
+# 配置加载：读取项目根目录 .env，缺省值兜底
 """配置加载：从项目根目录 .env 读取，未配置时使用安全默认值。"""
 from __future__ import annotations
 

@@ -1,3 +1,4 @@
+# 测试：核心排程算法、景点数据与行程编辑
 """核心排程、景点数据与行程编辑测试。"""
 from __future__ import annotations
 

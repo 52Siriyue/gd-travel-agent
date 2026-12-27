@@ -1,3 +1,4 @@
+# LLM 客户端（OpenAI 兼容协议）与攻略摘要、流式输出
 """LLM 客户端（OpenAI 兼容协议）+ 攻略摘要。
 
 - 配置 .env 的 LLM_API_KEY 即启用（当前用智谱 glm-5.3-flash）。

@@ -1,3 +1,4 @@
+# pytest 全局夹具：隔离输出目录、关闭真实高德调用
 """测试公共环境：隔离输出目录、关闭真实高德调用。"""
 from __future__ import annotations
 

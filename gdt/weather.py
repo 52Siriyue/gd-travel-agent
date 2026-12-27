@@ -1,3 +1,4 @@
+# 天气查询（open-meteo）与节假日出行提示
 """天气（open-meteo 免费无key）+ 法定节假日/客流预警。"""
 from __future__ import annotations
 

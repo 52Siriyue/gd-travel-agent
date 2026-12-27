@@ -1,3 +1,4 @@
+# FastAPI 后端：会话管理、SSE 对话流、规划/订票/导出等路由与静态页托管
 """粤游通 Web UI：FastAPI 后端 + Leaflet 地图前端。
 
 启动：python main.py web  →  http://127.0.0.1:8000

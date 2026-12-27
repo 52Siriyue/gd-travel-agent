@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# CLI 入口：提供 web、chat、interactive、plan、kb、food、trains、weather 等子命令
 """粤游通 · 广东省旅游规划 Agent —— CLI 入口
 
 用法：

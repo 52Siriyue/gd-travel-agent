@@ -1,3 +1,4 @@
+# 会话入口与路由：维护 TripContext，分发规则直通与模型工具调用，处理流式输出
 """粤游通 Agent：统一编排 规划 / 美食 / 攻略 / 订票 / 报告 五大工具。
 
 - 配置了 LLM_API_KEY：走 OpenAI 兼容的 function-calling 循环，模型自主

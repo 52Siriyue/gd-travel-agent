@@ -1,3 +1,4 @@
+# 行程书导出：生成 Markdown 与网页版 HTML，可转 PDF
 """行程报告导出：Markdown + 网页版 HTML。"""
 from __future__ import annotations
 

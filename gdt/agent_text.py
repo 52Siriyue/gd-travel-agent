@@ -1,3 +1,4 @@
+# 文本解析工具：天数、预算、餐饮、节奏、人群提取与回答中的 URL 修复
 """Agent 的无状态文本工具：URL 修复、天数/预算/餐饮/节奏解析与标签提取。"""
 from __future__ import annotations
 

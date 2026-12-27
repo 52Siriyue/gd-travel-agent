@@ -1,4 +1,5 @@
 @echo off
+rem 粤游通 Windows 一键启动脚本：选择 Python 解释器、补装依赖并启动 Web 服务
 chcp 936 >nul
 title 粤游通 - 广东旅游规划Agent
 cd /d %~dp0

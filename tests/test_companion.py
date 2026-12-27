@@ -1,3 +1,4 @@
+# 测试：人群画像、餐食推荐与一日游提示
 """人群画像、餐食与一日游提示测试。"""
 from __future__ import annotations
 
