@@ -1673,3 +1673,77 @@ def test_kb_build_prompt_spec_and_ticket_policy_routing():
             assert not any(c[0] == "kb_build" for c in called), called
     finally:
         A.tool_live_price, A.tool_kb_ask, A.tool_kb_build = orig_live, orig_ask, orig_build
+
+
+def test_rerank_fuse_blends_and_falls_back(monkeypatch):
+    """rerank 精排分与检索分按 0.25/0.75 融合后取 top_k；接口异常返回 None 走原顺序。"""
+    import gdt.rag_kb as R
+
+    def chunk(i, score):
+        return R.Chunk(id=f"c{i}", spot="s", platform="p", title=f"t{i}",
+                       url=f"https://e.example.com/{i}", text=f"doc{i}", score=score)
+
+    chunks = [chunk(0, 1.0), chunk(1, 0.9), chunk(2, 0.85)]
+    monkeypatch.setattr(R, "RERANK_API_KEY", "test-key")
+
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"results": [{"index": 2, "relevance_score": 0.99},
+                                {"index": 1, "relevance_score": 0.3},
+                                {"index": 0, "relevance_score": 0.1}]}
+
+    monkeypatch.setattr(R.requests, "post", lambda *a, **k: Resp())
+    out = R._rerank_fuse("q", chunks, 2)
+    assert [c.id for c in out] == ["c2", "c1"], [(c.id, c.score) for c in out]
+
+    def boom(*a, **k):
+        raise TimeoutError("timeout")
+
+    monkeypatch.setattr(R.requests, "post", boom)
+    assert R._rerank_fuse("q", chunks, 2) is None
+    # 没配 key 时直接不发请求
+    monkeypatch.setattr(R, "RERANK_API_KEY", "")
+    assert R._rerank_fuse("q", chunks, 2) is None
+
+
+def test_kb_query_sends_pool_to_rerank_and_closes(monkeypatch):
+    """kb_query 开启重排时把去重后的候选池交给 rerank，取它排好的 top_k；GDT_RERANK=0 关闭。"""
+    import json
+    import pathlib
+    import tempfile
+
+    from gdt import rag_kb as R
+
+    d = pathlib.Path(tempfile.mkdtemp())
+    docs = d / "docs.jsonl"
+    rows = [dict(id=f"广州塔#{i}", spot="广州塔", platform="p", title=f"广州塔攻略{i}",
+                 url=f"https://e.example.com/{i}",
+                 text=f"广州塔开放时间每日9:30-22:30，第{i}篇攻略写了交通和购票方式。")
+            for i in range(4)]
+    docs.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    saved = (R.DOCS_PATH, R._INDEX, R._INDEX_MTIME, R._embed_inputs)
+    try:
+        R.DOCS_PATH = docs
+        R._INDEX, R._INDEX_MTIME = None, None
+        R._embed_inputs = lambda texts: None
+        monkeypatch.setenv("GDT_RERANK", "1")
+        monkeypatch.setattr(R, "RERANK_API_KEY", "test-key")
+        seen = {}
+
+        def fake(q, chunks, top_k):
+            seen["ids"] = [c.id for c in chunks]
+            return list(reversed(chunks))[:top_k]
+
+        monkeypatch.setattr(R, "_rerank_fuse", fake)
+        out = R.kb_query("广州塔开放时间", top_k=2)
+        assert len(seen["ids"]) == 4, seen      # 候选池大于 top_k 才送 rerank
+        assert [c.id for c in out] == list(reversed(seen["ids"]))[:2]
+        # 开关关闭时不调用 rerank，按原检索顺序截断
+        monkeypatch.setenv("GDT_RERANK", "0")
+        monkeypatch.setattr(R, "_rerank_fuse", lambda *a, **k: (_ for _ in ()).throw(AssertionError))
+        out_off = R.kb_query("广州塔开放时间", top_k=2)
+        assert len(out_off) == 2
+    finally:
+        R.DOCS_PATH, R._INDEX, R._INDEX_MTIME, R._embed_inputs = saved

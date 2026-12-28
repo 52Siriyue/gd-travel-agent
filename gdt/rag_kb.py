@@ -642,6 +642,17 @@ EMB_DIM_INPUT = 500   # 每块参与向量化的文本长度上限（控制成�
 # 修改这里不影响引用编号与来源列表的对应。
 CTX_CHARS = 600
 
+# ------------------------------------------------------ 重排序（可选，失败降级）
+# 混合检索取回候选池后，用硅基流动免费的 BAAI/bge-reranker-v2-m3 精排再取 top_k。
+# RERANK_BASE_URL / RERANK_API_KEY 留空时复用向量服务（EMB_*）的地址和 key；
+# GDT_RERANK=0 关闭（单测里用，避免联网）。接口超时或报错就退回原来的检索顺序。
+RERANK_MODEL = get("RERANK_MODEL") or "BAAI/bge-reranker-v2-m3"
+RERANK_BASE_URL = (get("RERANK_BASE_URL") or EMB_BASE_URL).rstrip("/")
+RERANK_API_KEY = get("RERANK_API_KEY") or EMB_API_KEY
+RERANK_DOC_CHARS = 600     # 每块送给 rerank 的正文字符上限
+RERANK_TIMEOUT = 6.0
+_RERANK_W = 0.25           # 精排分在融合里的权重（对数空间），其余 0.75 归检索分
+
 # embeddings.json 的进程内镜像（6MB JSON，不能每次问答都重新解码）
 _EMB_CACHE: dict = {}
 _EMB_STAMP: tuple[int, int] | None = None
@@ -864,6 +875,57 @@ def _answer_shape_weight(question: str, text: str) -> float:
     return 1.0
 
 
+def _rerank_enabled(flag: bool | None = None) -> bool:
+    """是否对检索结果精排：没配 key 或 GDT_RERANK=0 时关闭。"""
+    if flag is False:
+        return False
+    if flag is True:
+        return bool(RERANK_API_KEY)
+    return bool(RERANK_API_KEY) and get("GDT_RERANK") != "0"
+
+
+def _rerank_fuse(question: str, chunks: list[Chunk], top_k: int) -> list[Chunk] | None:
+    """cross-encoder 精排并与检索分融合，返回 top_k；接口失败返回 None 交回原顺序。
+
+    用硅基流动免费重排序接口（BAAI/bge-reranker-v2-m3）给候选块打相关性分。
+    直接按精排分重排会把"综合攻略"顶到第一、把直接写答案的块压下去（36 题检索
+    评测 top1 从 24/25 掉到 21/25），所以用对数线性融合：精排分权重 0.25，
+    检索归一化分权重 0.75，精排只做温和修正。超时或报错不抛给调用方。
+    """
+    if len(chunks) <= 1 or not RERANK_API_KEY or not RERANK_BASE_URL:
+        return None
+    payload = {
+        "model": RERANK_MODEL,
+        "query": question,
+        "documents": [(c.text or "")[:RERANK_DOC_CHARS] for c in chunks],
+        "top_n": len(chunks),
+    }
+    try:
+        resp = requests.post(
+            f"{RERANK_BASE_URL}/rerank",
+            headers={"Authorization": f"Bearer {RERANK_API_KEY}"},
+            json=payload, timeout=RERANK_TIMEOUT)
+        if resp.status_code != 200:
+            print(f"[rerank] HTTP {resp.status_code}，退回混合检索顺序", flush=True)
+            return None
+        results = resp.json().get("results") or []
+    except Exception as e:
+        print(f"[rerank] {type(e).__name__}: {e}，退回混合检索顺序", flush=True)
+        return None
+    rr: dict[int, float] = {}
+    for item in results:
+        idx = item.get("index")
+        if isinstance(idx, int) and 0 <= idx < len(chunks):
+            rr[idx] = max(0.0, float(item.get("relevance_score") or 0.0))
+    if not rr:
+        return None
+    max_orig = max((c.score for c in chunks), default=1.0) or 1.0
+    for i, c in enumerate(chunks):
+        on = max(0.0, c.score / max_orig)
+        c.score = round(((rr.get(i, 0.0) + 1e-3) ** _RERANK_W) * (on ** (1 - _RERANK_W)), 5)
+    return sorted(chunks, key=lambda c: -c.score)[:top_k]
+
+
 # 候选池倍数：raw BM25 只取前 top_k 块时常被同一篇长文占满，按 URL 去重后只剩 1 块
 # （清晖园 17 块、七星岩 14 块都在同一篇里）。池子先按倍数放大再重排、去重，保证
 # 去重后真能凑出 top_k 篇不同来源。只动"点名一个景点"的两条路径，比较/城市聚合
@@ -872,7 +934,8 @@ _POOL_MULT_SPOT = 4
 _POOL_MULT_NAMED = 8
 
 
-def kb_query(question: str, spot: str | None = None, top_k: int = 6) -> list[Chunk]:
+def kb_query(question: str, spot: str | None = None, top_k: int = 6,
+             rerank: bool | None = None) -> list[Chunk]:
     idx = get_index()
     if not idx:
         return []
@@ -961,6 +1024,11 @@ def kb_query(question: str, spot: str | None = None, top_k: int = 6) -> list[Chu
             continue
         seen_url.add(key)
         uniq.append(c)
+    # 候选多于 top_k 时用 rerank 精排后再截断；rerank 失败自动退回原顺序。
+    if _rerank_enabled(rerank) and len(uniq) > top_k:
+        ranked = _rerank_fuse(question, uniq, top_k)
+        if ranked:
+            return ranked
     return uniq[:top_k]
 
 

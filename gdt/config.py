@@ -17,6 +17,10 @@ DEFAULTS = {
     "EMB_BASE_URL": "",
     "EMB_API_KEY": "",
     "EMB_MODEL": "embedding-3",
+    # 重排序（RAG 精排；留空复用 EMB 服务的地址与 key，GDT_RERANK=0 关闭）
+    "RERANK_BASE_URL": "",
+    "RERANK_API_KEY": "",
+    "RERANK_MODEL": "BAAI/bge-reranker-v2-m3",
     # 联网搜索：tavily（有 key 时优先，质量最好）
     "TAVILY_API_KEY": "",
     # 高德 Web服务 key（可选，车程实测）

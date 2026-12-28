@@ -20,4 +20,6 @@ os.environ.setdefault("GDT_TEST", "1")
 # 单测绝不真调高德：即使本机 .env 配了真 key，测试里也强制清空，
 # 需要高德的用例自行 monkeypatch G.get / G.requests.get。
 os.environ["AMAP_API_KEY"] = ""
+# 重排序默认走硅基流动接口；单测关掉，避免文献用例联网改变排序结果
+os.environ["GDT_RERANK"] = "0"
 atexit.register(lambda: shutil.rmtree(_TMP_DIR, ignore_errors=True))
