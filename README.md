@@ -1,5 +1,9 @@
 # 🌏 粤游通 —— 广东省旅游规划 Agent
 
+![gd-travel-agent](assets/social-preview.png)
+
+**English**: YuYouTong (gd-travel-agent) turns a one-line travel intent into a complete plan for Guangdong, China. It covers 21 cities and 190 attractions, builds multi-day itineraries (TSP + 2-opt, opening-day swaps and three pace levels), answers deep questions over a hybrid BM25 + vector RAG knowledge base with citations, checks 12306 train availability, weather and holiday crowd alerts, compares Meituan / Ctrip ticket prices and drafts orders, and exports the itinerary as Markdown, HTML or PDF. The web UI runs on desktop and mobile over LAN, powered by an LLM agent with Function Calling.
+
 **第一次用先看《使用说明.md》**（怎么装、怎么起、手机怎么连、排错）。本文件是面向开发的功能与设计说明，最详细。
 
 输入想去的景点就能自动规划多日路线。说"三水区一日游想漂流爬山"这类意图，直接给 3 套排好的方案让你选。还会联网搜当地美食与小红书/马蜂窝/携程/知乎攻略并总结，攻略文章可以入 RAG 知识库（BM25+向量混合检索），深度问题带引用回答。另有 12306 高铁车次实时查询、目的地天气和节假日客流预警、**行程自检（季节窗口/预算核查+免费替代建议）**，对接美团/携程完成门票下单（订单草稿 → 确认 → 自动解析美团商品页直达 + 实时价，可选浏览器自动化）。**手机/电脑双端使用**（局域网扫码直达），一键导出行程书（Markdown/网页/PDF/分享页）。
